@@ -9,12 +9,31 @@
 
 ## 演示视频
 
-1 分 39 秒 / 1280×720 / 带中文旁白。画面里的数字都是当场跑 CLI 得出的，不是画出来的。
+2 分 53 秒 / 1280×720 / 带中文旁白。前 1 分 39 秒是 v1.0 正片，后 1 分 13 秒是 v1.1~v1.4 增量（差分反解、DDR 蛇形、背钻、眼图抖动、多板基线）。画面里的数字都是当场跑 CLI 得出的，不是画出来的。
 
-> 视频录的是 v1.0 的能力版图（阻抗/板级检查/串扰/闭环/协议/BGA/写回/多模型）。v1.1 在此之上补了三项：差分阻抗奇偶模场解、DDR 等长与拓扑、过孔残桩谐振——见下文对应章节。
+- 直接下载（GitHub Release v1.4）：https://github.com/xcq-code/sip-si-assistant/releases/download/v1.4/sip_demo.mp4
+- Release 页：https://github.com/xcq-code/sip-si-assistant/releases/tag/v1.4
+- v1.0 原始视频（保留）：https://github.com/xcq-code/sip-si-assistant/releases/tag/v1.0
 
-- 直接下载（GitHub Release）：https://github.com/xcq-code/sip-si-assistant/releases/download/v1.0/sip_demo.mp4
-- Release 页：https://github.com/xcq-code/sip-si-assistant/releases/tag/v1.0
+## 30 秒上手
+
+```bash
+pip install numpy scipy          # scipy 可选；没有就退回共轭梯度
+python cli.py plan --stackup JLC04161H-7628 --targets "L1:se:50,L1:diff:100@0.2"
+python cli.py check --json out/p_rk3566.json
+python cli.py eye --json out/p_rk3566.json --net EDP_TX_D0P --rate 5 --rj 2
+```
+
+三条命令分别回答：叠层怎么选、这块板哪里不对、这条线眼图还剩多少。
+
+| 你想知道 | 一条命令 | 输出 |
+|---|---|---|
+| 该选哪套叠层 | `plan --stackup ... --targets ...` | 推荐叠构 + 每层线宽 + ±10% 窗口 |
+| 这块板哪里不对 | `check --json out/p_rk3566.json` | 阻抗 / 颈缩 / 回流孔 / 差分失配 / 跨分割 / 串扰 |
+| 这条线能不能跑 5G | `link --json ... --net ... --protocol pcie2` | S11 / 插损 / 眼高 / 逐项判定 |
+| 差分 100Ω 该画多宽 | `diff ... --z 100 --gap 0.2` | 线宽 173.2µm，复核 99.6Ω |
+| 眼图还剩多少 | `eye ... --rate 5 --rj 2` | DJ / RJ / TJ / 浴盆 / 眼宽 |
+| 改动有没有弄坏别的板 | `baseline out/p_*.json --compare old.csv` | 8 板基线，标出退化项 |
 
 ## 为什么不是"又一个阻抗计算器"
 
@@ -532,6 +551,19 @@ p_rk3576.json,10,656,24118,2065,12,4,3.29,3.66,1.22,0,1.58,PCIE0_RXN,38.73,0.984
 
 八块板从 2 层 66 网络到 10 层 656 网络，含眼图全部跑完约 2 秒。基线不追求"全"，追求"每次都能跑"——逐段场解那种分钟级检查留给 `board`。`--compare` 报变差的项：`ddr_fail`、`dq_spread_max`、`stub_max`、`via_risk` 任一变大；`eye_h` / `eye_w_ui` 掉超过 0.02；`dj_ps` / `tj_ps` 涨超过 1ps；基准网络变了会单独提示"不可直接跨网络比较"。没有退化就明确说"没有退化"。
 
+退化检测不是只写在代码里：`python tools/make_degrade.py` 把 `p_rk3566` 的 `PCIE20_RXN` 50 段坐标绕质心放大 1.45×（60.94 → 88.37mm），其余不动，再对旧基线跑 `--compare`：
+
+```
+$ python tools/baseline.py out/degrade/p_rk3566.json --out out/degrade/now.csv --compare out/baseline.csv
+  p_rk3566.json: PCIE20_RXN  88.37mm  眼高 0.806  眼宽 0.92UI  TJ 16.04ps
+  ↑ p_rk3566.json：eye_h 0.827→0.806
+1 块板有指标变差
+```
+
+只改一根线，只报这一项，其他板和其余指标不误报——这是"回归"该有的样子，而不是跑完打印一堆 PASS。
+
+![8 板眼宽与 TJ 基线](out/baseline_eye.png)
+
 ## BGA 扇出：pitch 决定一切
 
 大板能不能布出来，往往不是阻抗问题，是"球底下的线出不来"。`sip/fanout.py` 不假设规则栅格（FCCSP 的行列会错位），用三个几何量判断：
@@ -644,6 +676,20 @@ EDP_TX_D0P  5 Gb/s  UI 200.0ps  PRBS7（63 个穿越点）
 ```
 
 一个工具 `sip_cli`，参数是 flag 串（`link --json ... --net ... --protocol pcie2`）。只实现 `initialize / tools/list / tools/call` 三个方法，无第三方依赖；`fixw` 这条改板的命令在 MCP 通道里被禁掉，改板必须在本地 CLI 上显式执行。
+
+Cursor（`~/.cursor/mcp.json` 或项目 `.cursor/mcp.json`）：
+
+```json
+{"mcpServers": {"sip": {"command": "python", "args": ["<repo>/mcp_server.py"]}}}
+```
+
+Claude Desktop（Windows：`%APPDATA%\Claude\claude_desktop_config.json`；macOS：`~/Library/Application Support/Claude/claude_desktop_config.json`）用同一段配置，把 `<repo>` 换成仓库绝对路径，重启客户端即可。
+
+配好后直接问一句：
+
+> 用 sip 查 `out/p_rk3566.json` 里的 `PCIE_RX_4G`，5Gb/s、按 PCIe 2.x 判据合不合规。先调 `sip_cli`，数字必须来自工具输出。
+
+期望它调 `check`/`link`，并引用眼高 0.959、阻抗 79.9Ω、回损 −13.3dB、插损 0.48dB，而不是凭记忆答"应该没问题"。
 
 **同一道题实测**（`tools/verify_vendors.py`）：把 `sip_cli` 用 OpenAI function-calling 协议挂给多家模型，只给一个工具入口，问同一个问题——「RK3566 的 `PCIE_RX_4G` 在 5Gb/s 下按 PCIe 2.x 判据合不合规」。判分只看兼容性：是否成功调用工具、是否引用了工具算出来的数（眼高 0.959 / 阻抗 79.9Ω / 回损 −13.3dB / 插损 0.48dB）。
 
