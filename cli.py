@@ -272,19 +272,55 @@ def cmd_diff(a):
     from sip import diff as D, protocol as P
 
     levels = tuple(int(x) for x in str(a.levels).split(",") if x.strip())
+    design = a.z > 0
     if a.json:
         from sip import board as bmod
         b = bmod.load_board(a.json)
-        r = D.from_board(b, a.net, levels=levels, tol=a.tol)
-        head = (f"{r.pair[0]} / {r.pair[1]}   L{r.layer}   "
-                f"w={r.w*1000:.1f}µm  gap={r.gap*1000:.1f}µm")
+        g = D.pair_geometry(b, a.net)
+        st, idx, kind = g["st"], g["idx"], g["kind"]
+        w0, gap0 = g["w"], g["gap"]
+        head = (f"{g['pair'][0]} / {g['pair'][1]}   L{g['layer']}   "
+                f"w={w0*1000:.1f}µm  gap={gap0*1000:.1f}µm")
     else:
         st = jlc.get(a.stackup)
         idx = a.layer - 1
         kind = a.kind or ("diff_microstrip" if st.is_outer(idx) else "diff_stripline")
-        r = D.solve(st, idx, kind, a.w, a.gap, levels=levels, tol=a.tol)
+        w0, gap0 = a.w, a.gap
         head = (f"{st.name}  L{a.layer}  {KIND_ZH.get(kind, kind)}   "
-                f"w={a.w*1000:.1f}µm  gap={a.gap*1000:.1f}µm")
+                f"w={w0*1000:.1f}µm  gap={gap0*1000:.1f}µm")
+
+    if design:
+        if a.w and a.gap:
+            print("  --w 与 --gap 只给一个：固定线宽就只给 --w，固定线距就只给 --gap")
+            return 1
+        if a.json:
+            print(f"{g['pair'][0]} / {g['pair'][1]}   L{g['layer']}   目标 {a.z:g}Ω   "
+                  f"现有 w={w0*1000:.1f}µm  gap={gap0*1000:.1f}µm")
+            # 板上已有几何：线宽保持不变，反解需要的线距
+            d = D.design(st, idx, kind, a.z, w=w0, verify=levels)
+            print(f"  保持线宽 {w0*1000:.1f}µm → 线距需 {d['gap']*1000:.1f}µm"
+                  f"（现有 {gap0*1000:.1f}µm）")
+        elif a.w:
+            print(f"{st.name}  L{a.layer}  {KIND_ZH.get(kind, kind)}   目标 {a.z:g}Ω   "
+                  f"固定 w={a.w*1000:.1f}µm")
+            d = D.design(st, idx, kind, a.z, w=a.w, verify=levels)
+            print(f"  → 线距需 {d['gap']*1000:.1f}µm")
+        else:
+            print(f"{st.name}  L{a.layer}  {KIND_ZH.get(kind, kind)}   目标 {a.z:g}Ω   "
+                  f"固定 gap={a.gap*1000:.1f}µm")
+            d = D.design(st, idx, kind, a.z, gap=a.gap, verify=levels)
+            print(f"  → 线宽需 {d['w']*1000:.1f}µm")
+        r = d["result"]
+        print(f"  复核 Zdiff {r.z_diff:.1f}Ω（{d['err_pct']:+.1f}%）    "
+              f"网格极差 {r.delta_pct:.1f}%")
+        if a.json_out:
+            with open(a.json_out, "w", encoding="utf-8") as f:
+                json.dump({"design": {k: v for k, v in d.items() if k != "result"},
+                           "verify": r.as_dict()}, f, ensure_ascii=False, indent=2)
+            print(f"  写出 {a.json_out}")
+        return 0
+
+    r = D.solve(st, idx, kind, w0, gap0, levels=levels, tol=a.tol)
     print(head)
     print(f"  Zdiff {r.z_diff:.1f}Ω    Zcomm {r.z_comm:.1f}Ω    "
           f"Z0 奇 {r.z_odd:.1f} / 偶 {r.z_even:.1f}")
@@ -342,6 +378,15 @@ def cmd_ddr(a):
                 print(f"     改法：{f['fix']}")
     else:
         print("\n  没有超限项")
+
+    if r["compensation"]:
+        print("\n  补偿建议（目标：补到组内最长；A=幅值，p=节距，均 mm）：")
+        print(f"  {'网络':<24}{'补 mm':<9}{'ps':<6}{'A':<7}{'U 弯':<6}{'p':<7}")
+        for c in r["compensation"][:10]:
+            print(f"  {c['net'][:23]:<24}{c['delta_mm']:<9.2f}{c['delta_ps']:<6.0f}"
+                  f"{c['amp_mm']:<7.2f}{c['bends']:<6}{c['pitch_mm']:<7.2f}")
+        print("  注：直角近似，每个 U 弯补 2A；实际圆角略短，落完要复测一次长度。")
+
     if a.json_out:
         with open(a.json_out, "w", encoding="utf-8") as f:
             json.dump(r, f, ensure_ascii=False, indent=2)
@@ -368,7 +413,7 @@ def cmd_via(a):
 
     b = bmod.load_board(a.json)
     r = V.analyze(b, rate_gbps=a.rate, clearance=a.clear, er=a.er,
-                  warn_ratio=a.warn, include_auto=a.all)
+                  warn_ratio=a.warn, include_auto=a.all, target_stub=a.target_stub)
     print(f"板厚 {r['total_mm']:.2f}mm  εr {r['er']:.1f}  "
           f"{r['n_nets']} 个网络有过孔（{r['skipped']} 个单层网络按盲孔跳过）")
     if r["nyquist_ghz"]:
@@ -383,6 +428,16 @@ def cmd_via(a):
             print(f"\n  [{f['sev']}] {f['type']}——{f['detail']}")
     else:
         print("\n  没有残桩谐振风险（最坏假设下）")
+
+    bd = [x for x in r["rows"] if x.get("backdrill")]
+    if bd:
+        print(f"\n  背钻建议（残桩目标 ≤{r['target_stub']:g}mm，从对应板面钻）：")
+        for x in bd[:a.top]:
+            p = x["backdrill"]
+            print(f"  {x['net'][:23]:<24}残桩 {x['stub']:.2f}mm → "
+                  f"从{'底' if p['side']=='bottom' else '顶'}面钻 {p['depth_mm']:.2f}mm，"
+                  f"余 {p['residual_mm']:.2f}mm")
+
     print("\n  注：导出数据无起止层，按“全部通孔”取最坏情况；反焊盘直径按孔径+2×间隙估。")
     if a.json_out:
         with open(a.json_out, "w", encoding="utf-8") as f:
@@ -606,8 +661,9 @@ def main(argv=None):
     q.add_argument("--stackup", default=None, help="叠层名（给几何时用）")
     q.add_argument("--layer", type=int, default=1, help="铜层号，从 1 起")
     q.add_argument("--kind", choices=["diff_microstrip", "diff_stripline"], default=None)
-    q.add_argument("--w", type=float, default=0.0, help="线宽 mm")
-    q.add_argument("--gap", type=float, default=0.0, help="边到边线距 mm")
+    q.add_argument("--w", type=float, default=0.0, help="线宽 mm（给 --z 时表示保持该线宽，反解线距）")
+    q.add_argument("--gap", type=float, default=0.0, help="边到边线距 mm（给 --z 时表示保持该线距，反解线宽）")
+    q.add_argument("--z", type=float, default=0.0, help="目标 Zdiff Ω：反解线宽/线距")
     q.add_argument("--json", default="", help="export_geometry.js 导出的板几何 JSON")
     q.add_argument("--net", default="", help="差分网络的 P 端或 N 端（自动找对、取线距）")
     q.add_argument("--levels", default="4,5,6", help="网格级数，逗号分隔")
@@ -635,6 +691,8 @@ def main(argv=None):
     q.add_argument("--er", type=float, default=None, help="介电常数，默认取叠层第一层")
     q.add_argument("--rate", type=float, default=0.0, help="速率 Gb/s，给了才和奈奎斯特比")
     q.add_argument("--warn", type=float, default=3.0, help="谐振低于 N×Nyquist 报警，默认 3")
+    q.add_argument("--target-stub", type=float, default=0.25,
+                   help="背钻后允许的残桩 mm，默认 0.25")
     q.add_argument("--top", type=int, default=8, help="列前 N 个最长残桩")
     q.add_argument("--all", action="store_true", help="包含 $ 开头的自动网络")
     q.add_argument("--json-out", default="")

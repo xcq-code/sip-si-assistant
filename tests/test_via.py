@@ -56,6 +56,20 @@ def test_through_stub_and_warning():
     assert r2["findings"], r2
 
 
+def test_backdrill_plan():
+    b = _board({"B": [17, 18]}, thick_stack="JLC06161H-7628")
+    r = V.analyze(b, rate_gbps=50.0, target_stub=0.25)
+    row = r["rows"][0]
+    bd = row["backdrill"]
+    assert bd and bd["residual_mm"] == 0.25
+    assert abs(bd["depth_mm"] - (row["stub"] - 0.25)) < 1e-9
+    assert bd["side"] in ("top", "bottom")
+
+    b2 = _board({"A": [1, 2]})
+    r2 = V.analyze(b2, rate_gbps=10.0, target_stub=0.25)
+    assert r2["rows"][0]["backdrill"] is None
+
+
 def test_single_layer_skipped():
     b = _board({"C": [1]})
     r = V.analyze(b, rate_gbps=5.0)

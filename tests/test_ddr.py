@@ -93,6 +93,18 @@ def test_via_length_added():
     assert abs(r1["groups"][0]["max"] - r0["groups"][0]["max"] - 1.5) < 1e-9
 
 
+def test_compensation_exact():
+    b = _board(_lane("LPDDR5_", 0, 12.0, spread=3.0))
+    r = D.analyze(b, via_mm=0.0)
+    comp = r["compensation"]
+    assert comp and all(c["delta_mm"] > 0 for c in comp[:7])
+    c = comp[0]
+    # 每个 U 弯补 2A，n 个刚好补上，不留余量
+    assert abs(c["bends"] * 2 * c["amp_mm"] - c["delta_mm"]) < 1e-9
+    assert 2 <= c["bends"] <= 6 and c["amp_mm"] > 0
+    assert c["pitch_mm"] > c["amp_mm"]
+
+
 def test_topology_multidrop():
     segs = []
     segs.append({"x1": 0, "y1": 0, "x2": 10, "y2": 0})

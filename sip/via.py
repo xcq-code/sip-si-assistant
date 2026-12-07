@@ -58,7 +58,8 @@ def antipad_cap_pf(stub_mm: float, d_mm: float, clearance_mm: float, er: float) 
 
 def analyze(board: dict, rate_gbps: float = 0.0, clearance: float = 0.25,
             er: float | None = None, warn_ratio: float = 3.0,
-            stub_override: float | None = None, include_auto: bool = False):
+            stub_override: float | None = None, include_auto: bool = False,
+            target_stub: float = 0.25):
     st = board["stackup"]
     if er is None:
         er = st.gaps[0][0].er if st.gaps else 4.3
@@ -91,10 +92,15 @@ def analyze(board: dict, rate_gbps: float = 0.0, clearance: float = 0.25,
         d = max(v["d"] for v in vs)
         f = resonant_ghz(worst, er)
         c = antipad_cap_pf(worst, d, clearance, er)
+        bd = None
+        if worst > target_stub:
+            side = "bottom" if bot >= top else "top"
+            bd = {"side": side, "depth_mm": worst - target_stub,
+                  "residual_mm": target_stub}
         rows.append({
             "net": net, "vias": len(vs), "layers": len(idxs),
             "stub_top": top, "stub_bottom": bot, "stub": worst,
-            "d": d, "f_ghz": f, "c_pf": c,
+            "d": d, "f_ghz": f, "c_pf": c, "backdrill": bd,
             "z_at_nyq": (1.0 / (2 * math.pi * nyq * 1e9 * c * 1e-12)) if (nyq and c) else None,
         })
     rows.sort(key=lambda r: (r["stub"], r["vias"]), reverse=True)
@@ -115,4 +121,5 @@ def analyze(board: dict, rate_gbps: float = 0.0, clearance: float = 0.25,
     return {"total_mm": total, "er": er, "clearance": clearance,
             "rate_gbps": rate_gbps, "nyquist_ghz": nyq, "rows": rows[:40],
             "n_nets": len(rows), "skipped": skipped, "findings": findings,
+            "target_stub": target_stub,
             "max_stub": rows[0]["stub"] if rows else 0.0}

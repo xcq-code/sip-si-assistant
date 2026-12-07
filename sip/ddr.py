@@ -151,7 +151,8 @@ def analyze(board: dict, tol_dq=2.0, tol_dqs=2.0, tol_ck=5.0, ps_per_mm=PS_PER_M
         ln += vias.get(net, 0) * via_mm
         items[net] = {"net": net, "kind": p[0], "lane": p[1], "side": p[2],
                       "rank": p[3], "len": ln, "vias": vias.get(net, 0),
-                      "layers": len({s["layer"] for s in segs}), "prefix": pre}
+                      "layers": len({s["layer"] for s in segs}), "prefix": pre,
+                      "w": sorted(s.get("w", 0.1) for s in segs)[len(segs) // 2]}
     if not items:
         return {"found": False, "groups": [], "findings": [],
                 "nets": 0, "note": "没有识别到 DDR 网络（DQ/DQS/DM/CK/A* 命名）"}
@@ -177,7 +178,9 @@ def analyze(board: dict, tol_dq=2.0, tol_dqs=2.0, tol_ck=5.0, ps_per_mm=PS_PER_M
         gd = {"rank": rank, "lane": lane, "n_dq": len(dq),
               "min": lo, "max": hi, "spread": spread,
               "skew_ps": spread * ps_per_mm, "ok": spread <= tol_dq,
-              "dqs": {}, "dq_mean": sum(lengths) / len(lengths)}
+              "dqs": {}, "dq_mean": sum(lengths) / len(lengths),
+              "lengths": {x["net"]: x["len"] for x in dq},
+              "widths": {x["net"]: x["w"] for x in dq}}
         for net, it in sorted(g.get("dqs", {}).items()):
             gd["dqs"][it["side"] or "P"] = it["len"]
         if gd["dqs"]:
@@ -257,7 +260,56 @@ def analyze(board: dict, tol_dq=2.0, tol_dqs=2.0, tol_ck=5.0, ps_per_mm=PS_PER_M
             "fix": "fly-by 时保证每颗 DRAM 的桩长一致；T 型要保证两臂等长",
         })
 
+    comp = compensate(groups)
     return {"found": True, "groups": groups, "findings": findings,
             "ck": ck_stats, "topology": topo[:max_topology_nets],
             "topology_kinds": {k: len(v) for k, v in kinds.items()},
+            "compensation": comp,
             "via_mm": via_mm, "nets": len(items)}
+
+
+def _meander_table(delta: float, w: float, pitch_ratio=4.0,
+                   bends=(2, 3, 4, 5, 6), a_lo=0.15, a_hi=1.2):
+    """给一段要补的长度，反推蛇形参数：U 弯个数 n、幅值 A、节距 p。
+
+    直角近似下每个 U 弯补 2A，所以取 A = delta/(2n) 就能精确补上，不留余量。
+    在 n=2..6 里挑幅值贴近 4 倍线宽的方案（太浅占地方、太深容易跟邻居耦合）。
+    """
+    best = None
+    for n in bends:
+        a = delta / (2.0 * n)
+        if not (a_lo <= a <= a_hi) or a < 1.5 * w:
+            continue
+        score = abs(a - 4.0 * w)     # 幅值贴近 4 倍线宽最好布
+        cand = {"amp": a, "bends": n, "pitch": pitch_ratio * a, "added": 0.0,
+                "score": score}
+        if best is None or cand["score"] < best["score"]:
+            best = cand
+    if best is None:
+        n = max(2, min(6, int(round(delta / (2 * 0.4)))))
+        a = delta / (2.0 * n)
+        best = {"amp": a, "bends": n, "pitch": pitch_ratio * a, "added": 0.0, "score": 0}
+    best.pop("score", None)
+    return best
+
+
+def compensate(groups: list) -> list:
+    """对每个超差的 byte lane 给出"哪根线补多少、怎么补"。"""
+    out = []
+    for g in groups:
+        if g.get("ok") or not g.get("lengths"):
+            continue
+        target = g["max"]
+        for net, ln in sorted(g["lengths"].items()):
+            delta = target - ln
+            if delta <= 0.02:
+                continue
+            w = g.get("widths", {}).get(net, 0.1)
+            m = _meander_table(delta, w)
+            out.append({"net": net, "rank": g.get("rank"), "lane": g["lane"],
+                        "delta_mm": delta, "delta_ps": delta * PS_PER_MM,
+                        "amp_mm": m["amp"], "bends": m["bends"],
+                        "pitch_mm": m["pitch"], "over_mm": m["added"],
+                        "w_mm": w})
+    out.sort(key=lambda x: (str(x["rank"]), x["lane"], -x["delta_mm"]))
+    return out

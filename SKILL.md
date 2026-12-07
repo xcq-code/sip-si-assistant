@@ -65,13 +65,20 @@ python cli.py fixw --json out/board4l_fixed.json --net OUT --z 50 --session <sid
 # 14. 差分阻抗：奇模 + 偶模两次场解，带网格收敛判定
 python cli.py diff --stackup JLC04161H-7628 --layer 2 --w 0.15 --gap 0.2 --protocol pcie3
 python cli.py diff --json out/p_rk3566.json --net EDP_TX_D0P --protocol pcie3
+# 反解：给目标 Zdiff，固定线距求线宽 / 固定线宽求线距
+python cli.py diff --stackup JLC04161H-7628 --layer 2 --gap 0.2 --z 100
+python cli.py diff --json out/p_rk3566.json --net EDP_TX_D0P --z 100   # 保线宽，求线距
 
 # 15. DDR 等长与拓扑：byte lane 组内、DQS-DQ、CK-地址、点对点/菊花链/T 型
 python cli.py ddr --json out/p_rk3576.json [--tol-dq 2] [--tol-dqs 2] [--tol-ck 5] [--no-via]
+# 输出里带“补偿建议”：每根超差线补多少 mm、几个 U 弯、幅值 A、节距 p
 
-# 16. 过孔残桩 λ/4 谐振与反焊盘电容（按通孔最坏假设）
-python cli.py via --json out/p_rk3576.json --rate 6.4
+# 16. 过孔残桩 λ/4 谐振、反焊盘电容、背钻深度（按通孔最坏假设）
+python cli.py via --json out/p_rk3576.json --rate 6.4 [--target-stub 0.25]
 python cli.py via --stackup JLC04161H-7628 --stub 12 --rate 25    # what-if
+
+# 17. 多板回归基线：同一组检查跑多块板，落 CSV，下次对比看退化
+python tools/baseline.py out/p_*.json --out out/baseline.csv [--compare out/baseline.csv]
 ```
 
 导出一整个工程（云端工程也能导）：`eda/export_project.js`，参数
@@ -90,16 +97,19 @@ python cli.py via --stackup JLC04161H-7628 --stub 12 --rate 25    # what-if
 从电荷积分得 $Z_{0,odd}$、$Z_{0,even}$、$Z_{diff}=2Z_{0,odd}$、$Z_{comm}$。
 `diff --json ... --net <P端>` 会自动找对端、取同层最小线距（中心距扣除线宽）与中位线宽。
 取多级网格的中位数作结果、极差作不确定度；极差 > `--tol`（默认 1.5%）时明确标"未收敛"。
+`--z` 给目标阻抗时反解几何：固定 `--gap` 求线宽、固定 `--w` 求线距（二分 10 步 + 细网格复核，约 40 秒，实测误差 −0.4%）。
 细线 + 厚介质（0.127mm 线 / 0.1mm 介质 / 1oz 铜）下会有 ~1% 的网格奇偶摆动，这是离散解本身的性质，不是电荷提取错。
 
 **DDR 等长**：`sip/ddr.py` 先从 DQ 网络名提取总线前缀（如 `LPDDR5_`），只在该前缀下解析，
 避免 `GPIO2_A6` 被当成地址线 `A6`；再按 (rank, lane=n//8) 聚合 DQ/DQS/DM，报组内极差、DQS-DQ 差、
 CK 与地址/命令差，并把每条网络当图判拓扑（无分支且 total/diameter<1.35 为菊花链，否则 T 型）。
 默认判据 DQ 2mm / DQS 2mm / CK 5mm 是板级经验值，`--tol-*` 可改。长度 = 中心线 + 通孔纵向（按叠层总厚自动加，`--no-via` 关掉）。
+输出里的"补偿建议"按 A = 差额/(2n)、每弯补 2A 反推蛇形幅值/弯数/节距（直角近似，落完要复测）。
 
 **过孔残桩**：`sip/via.py` 按叠层算铜层深度，残桩 = 该网络最外层连接层到板面的距离，$f_{res}=c/(4L\sqrt{\varepsilon_r})$ 与奈奎斯特比。
 导出数据没有过孔起止层，所以按"全部通孔"取最坏情况；反焊盘直径按 `孔径 + 2×间隙`（默认 0.25mm）估。
 单层网络上的过孔按盲孔/盘中孔跳过，不套通孔模型。
+背钻建议 = 残桩 − `--target-stub`（默认 0.25mm），从残桩所在板面钻；这是几何下限，不含钻孔公差。
 
 **BGA 扇出**：`sip/fanout.py` 不比规则栅格，用最近邻 pitch + 凸包距离定环号，再用极坐标搜索给
 每个需要打孔的球找落点。输出"空板容量"（能放多少 dogbone 孔）与"已落孔数"（工程里真实的），

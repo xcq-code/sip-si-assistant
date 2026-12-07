@@ -71,6 +71,49 @@ def _one_level(odd: Section, even: Section, refine: int):
     }
 
 
+# ------------------------------------------------------------------ 反解（设计）
+def design(st, idx: int, kind: str, z_target: float, gap: float | None = None,
+           w: float | None = None, w_lo: float = 0.075, w_hi: float = 0.60,
+           gap_lo: float = 0.075, gap_hi: float = 0.50,
+           levels=(3, 4), verify=(4, 5, 6), iters: int = 10) -> dict:
+    """给目标 Zdiff，反解线宽（固定线距）或线距（固定线宽）。
+
+    粗网格上做二分（每步一次场解），最后用细网格复核——和 `find` 对单端做的是同一件事：
+    先解出几何，再把几何拿回场里验一遍，不是查表插值。
+    """
+    if gap is None and w is None:
+        gap = 0.20
+    if w is None:
+        if gap is None or gap <= 0:
+            raise ValueError("反解线宽需要 gap > 0")
+        lo, hi = w_lo, w_hi
+        for _ in range(iters):
+            mid = 0.5 * (lo + hi)
+            if solve(st, idx, kind, mid, gap, levels=levels).z_diff > z_target:
+                lo = mid          # 线宽越大阻抗越低
+            else:
+                hi = mid
+        w = 0.5 * (lo + hi)
+    else:
+        if gap is not None:
+            raise ValueError("w 与 gap 只给一个")
+        lo, hi = gap_lo, gap_hi
+        for _ in range(iters):
+            mid = 0.5 * (lo + hi)
+            if solve(st, idx, kind, w, mid, levels=levels).z_diff < z_target:
+                lo = mid          # 线距越大阻抗越高
+            else:
+                hi = mid
+        gap = 0.5 * (lo + hi)
+
+    r = solve(st, idx, kind, w, gap, levels=verify)
+    return {
+        "w": w, "gap": gap, "z_target": z_target,
+        "z_achieved": r.z_diff, "err_pct": (r.z_diff - z_target) / z_target * 100.0,
+        "result": r,
+    }
+
+
 def solve(st, idx: int, kind: str, w: float, gap: float, planes=None,
           levels=(4, 5, 6), tol: float = 0.015) -> DiffResult:
     """多级网格求差分阻抗。
@@ -118,19 +161,17 @@ def _seg_dist(a, b) -> float:
     return d
 
 
-def from_board(board: dict, net: str, levels=(4, 5, 6), tol: float = 0.015):
-    """给一个差分半边的网络名，从板几何里找出对、线距、线宽，再求解。"""
+def pair_geometry(board: dict, net: str) -> dict:
+    """只从板上取差分对的几何，不求解——反解时用它省掉一次多余场解。"""
     from .core import diff_key
 
     d = diff_key(net)
     if d is None:
         raise ValueError(f"{net} 不像差分网络的一半（结尾不是 P/N/M/+/-）")
     base, side = d
-    tracks = board["tracks"]
     by_net = {}
-    for t in tracks:
+    for t in board["tracks"]:
         by_net.setdefault(t["net"], []).append(t)
-    # 找对：同基名、相反极性
     partner = None
     for cand in by_net:
         cd = diff_key(cand)
@@ -144,13 +185,11 @@ def from_board(board: dict, net: str, levels=(4, 5, 6), tol: float = 0.015):
     common = sorted({t["layer"] for t in a} & {t["layer"] for t in b})
     if not common:
         raise ValueError(f"{net} 与 {partner} 没有同层走线，无法取线距")
-    # 取走线最多的那一层
     layer = max(common, key=lambda L: sum(1 for t in a if t["layer"] == L))
     sa = [t for t in a if t["layer"] == layer]
     sb = [t for t in b if t["layer"] == layer]
     widths = sorted(t["w"] for t in sa + sb)
     w = widths[len(widths) // 2]
-    # _seg_dist 量的是中心线距离，边到边要扣掉两侧半宽
     center = min(_seg_dist(p, q) for p in sa for q in sb)
     gap = max(center - w, 0.01)
 
@@ -158,9 +197,17 @@ def from_board(board: dict, net: str, levels=(4, 5, 6), tol: float = 0.015):
     pos = board.get("pos") or {L: i for i, L in enumerate(range(1, st.n_layers + 1))}
     idx = pos.get(layer, layer - 1)
     kind = "diff_microstrip" if idx in (0, st.n_layers - 1) else "diff_stripline"
-    r = solve(st, idx, kind, w, gap, planes=None, levels=levels, tol=tol)
-    r.pair = (net, partner)  # type: ignore[attr-defined]
-    r.layer = layer          # type: ignore[attr-defined]
-    r.w = w                  # type: ignore[attr-defined]
-    r.gap = gap              # type: ignore[attr-defined]
+    return {"pair": (net, partner), "layer": layer, "w": w, "gap": gap,
+            "idx": idx, "kind": kind, "st": st}
+
+
+def from_board(board: dict, net: str, levels=(4, 5, 6), tol: float = 0.015):
+    """给一个差分半边的网络名，从板几何里找出对、线距、线宽，再求解。"""
+    g = pair_geometry(board, net)
+    r = solve(g["st"], g["idx"], g["kind"], g["w"], g["gap"], planes=None,
+              levels=levels, tol=tol)
+    r.pair = g["pair"]  # type: ignore[attr-defined]
+    r.layer = g["layer"]  # type: ignore[attr-defined]
+    r.w = g["w"]        # type: ignore[attr-defined]
+    r.gap = g["gap"]    # type: ignore[attr-defined]
     return r

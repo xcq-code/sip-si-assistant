@@ -52,6 +52,24 @@ def test_from_board_needs_pair():
         raise AssertionError("缺对端应当报错")
 
 
+def test_design_width_for_target():
+    """固定线距反解线宽：复核值应贴近目标，且比原 0.15 更宽（100Ω 需要更宽的线）。"""
+    st = jlc.get("JLC04161H-7628")
+    d = D.design(st, 1, "diff_stripline", 100.0, gap=0.2,
+                 levels=(2, 3), verify=(3, 4), iters=6)
+    assert d["w"] > 0.15, d["w"]
+    assert abs(d["err_pct"]) < 3.0, d
+
+
+def test_design_gap_for_target():
+    """固定线宽反解线距：105→100Ω 要收紧间距，所以反解值应小于 0.2。"""
+    st = jlc.get("JLC04161H-7628")
+    d = D.design(st, 1, "diff_stripline", 100.0, w=0.15,
+                 levels=(2, 3), verify=(3, 4), iters=6)
+    assert d["gap"] < 0.2, d["gap"]
+    assert abs(d["err_pct"]) < 3.0, d
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
