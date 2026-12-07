@@ -72,7 +72,7 @@ def _one_level(odd: Section, even: Section, refine: int):
 
 
 def solve(st, idx: int, kind: str, w: float, gap: float, planes=None,
-          levels=(3, 4, 5), tol: float = 0.015) -> DiffResult:
+          levels=(4, 5, 6), tol: float = 0.015) -> DiffResult:
     """多级网格求差分阻抗。
 
     取中级网格的中位数作结果、最粗最细的极差当不确定度：
@@ -118,7 +118,7 @@ def _seg_dist(a, b) -> float:
     return d
 
 
-def from_board(board: dict, net: str, levels=(3, 4, 5), tol: float = 0.015):
+def from_board(board: dict, net: str, levels=(4, 5, 6), tol: float = 0.015):
     """给一个差分半边的网络名，从板几何里找出对、线距、线宽，再求解。"""
     from .core import diff_key
 

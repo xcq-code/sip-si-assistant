@@ -15,7 +15,8 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-ALLOWED = {"lib", "solve", "find", "plan", "sens", "check", "board", "link", "fanout", "fixw"}
+ALLOWED = {"lib", "solve", "find", "plan", "sens", "check", "board", "link",
+           "diff", "ddr", "via", "fanout", "fixw"}
 
 TOOL = {
     "name": "sip_cli",
@@ -24,6 +25,9 @@ TOOL = {
         "lib 列叠层库；solve 给定几何求阻抗；find 反解线宽与工艺窗口；plan 按目标选叠层；"
         "sens 敏感度；check 用工程真实叠层校验；board 板级检查（阻抗/颈缩/回流地孔/差分失配/跨分割/串扰）；"
         "link 链路预算（S11/插损/眼高），可加 --protocol pcie2|hdmi14|usb3|mipi|ddr4|sdio；"
+        "diff 差分阻抗（奇偶模两次场解，给 --stackup/--w/--gap 或 --json/--net）；"
+        "ddr DDR 等长与拓扑（--json + --tol-dq/--tol-dqs/--tol-ck）；"
+        "via 过孔残桩谐振（--json --rate，或 --stackup --stub what-if）；"
         "fanout BGA 扇出密度与试扇出；fixw 按目标阻抗改线宽（默认只给建议）。\n"
         "例：link --json out/p_rk3566.json --net PCIE_RX_4G --protocol pcie2"
     ),

@@ -234,7 +234,7 @@ def cmd_link(a):
         if p.mode == "diff" and is_diff:
             try:
                 from sip import diff as D
-                dr = D.from_board(b, a.net, levels=(3, 4, 5))
+                dr = D.from_board(b, a.net, levels=(4, 5, 6))
                 zd = dr.as_dict()
                 print(f"  差分  {zd['z_diff']:.1f}Ω 差分（奇模 {zd['z_odd']:.1f} / 偶模 "
                       f"{zd['z_even']:.1f}）  网格极差 {zd['delta_pct']:.1f}%"
@@ -610,7 +610,7 @@ def main(argv=None):
     q.add_argument("--gap", type=float, default=0.0, help="边到边线距 mm")
     q.add_argument("--json", default="", help="export_geometry.js 导出的板几何 JSON")
     q.add_argument("--net", default="", help="差分网络的 P 端或 N 端（自动找对、取线距）")
-    q.add_argument("--levels", default="3,4,5", help="网格级数，逗号分隔")
+    q.add_argument("--levels", default="4,5,6", help="网格级数，逗号分隔")
     q.add_argument("--tol", type=float, default=0.015, help="收敛判据（相对极差），默认 1.5%%")
     q.add_argument("--protocol", default="", help="按协议判阻抗，如 pcie3")
     q.add_argument("--json-out", default="")
