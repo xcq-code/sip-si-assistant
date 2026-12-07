@@ -3,7 +3,7 @@ import zipfile
 
 ROOT = pathlib.Path(".")
 INCLUDE = [
-    "README.md", "SKILL.md", "pyproject.toml", "cli.py", "build_report.py", "mcp_server.py",
+    "README.md", "SKILL.md", "验收表.md", "开发记录.md", "模型兼容性.md", "pyproject.toml", "cli.py", "build_report.py", "mcp_server.py",
     "sip/__init__.py", "sip/core.py", "sip/fdm.py", "sip/jlc.py", "sip/engine.py",
     "sip/eda.py", "sip/board.py", "sip/plane.py", "sip/xtalk.py", "sip/report.py",
     "sip/budget.py", "sip/protocol.py", "sip/fanout.py", "sip/diff.py", "sip/ddr.py", "sip/via.py",

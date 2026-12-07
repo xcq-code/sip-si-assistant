@@ -1,138 +1,227 @@
-# 叠层与阻抗规划助手（sip）
+# sip · 板级信号完整性检查与叠层规划助手
 
-#嘉立创EDA AI生态热身赛
+**面向嘉立创 EDA 的本地 CLI：叠层规划 → 板级 SI 检查 → 协议判定 → 规则写回。**
 
 [![tests](https://github.com/xcq-code/sip-si-assistant/actions/workflows/test.yml/badge.svg)](https://github.com/xcq-code/sip-si-assistant/actions/workflows/test.yml)
+![python](https://img.shields.io/badge/python-3.10%2B-blue)
+![license](https://img.shields.io/badge/license-MIT-green)
 
-给一组目标阻抗，直接给出**能下单的叠层结构与每层线宽**；也能读出现有工程的真实叠层，告诉你差多少。再往下走一步：查一整块板、改一处板、判合不合规。
+**参赛话题：#嘉立创EDA AI生态热身赛**
 
-> 这版工具里没有"器件"——它打交道的对象是叠层材料：铜箔、半固化片、芯板、防焊油墨。
-> 器件库就是嘉立创的 24 套标准叠构（4 层 1.6mm ×17、4 层 1.0mm ×3、6 层 1.6mm ×4）与它们的真实 Dk。
+## 项目简介
 
-## 演示视频
+`sip` 是一个跑在本地、面向嘉立创 EDA 工程的板级信号完整性工具。它不做器件选型，也不替代 DRC；它补的是 DRC 管不到的那一层：
 
-2 分 53 秒 / 1280×720 / 带中文旁白。前 1 分 39 秒是 v1.0 正片，后 1 分 13 秒是 v1.1~v1.4 增量（差分反解、DDR 蛇形、背钻、眼图抖动、多板基线）。画面里的数字都是当场跑 CLI 得出的，不是画出来的。
+- 这根线按真实叠层算出来是 50Ω 还是 80Ω；
+- 换层过孔旁边有没有回流地孔；
+- 这条线有没有跨过参考平面的开槽；
+- 差分对两腿差了多少、DDR byte lane 有没有拉齐；
+- 这条链路按 PCIe / USB / HDMI / MIPI / SDIO 的判据到底合不合规；
+- 不合规时，线宽改到多少、背钻钻到多深、蛇形补多长。
 
-- 直接下载（GitHub Release v1.4）：https://github.com/xcq-code/sip-si-assistant/releases/download/v1.4/sip_demo.mp4
-- Release 页：https://github.com/xcq-code/sip-si-assistant/releases/tag/v1.4
-- v1.0 原始视频（保留）：https://github.com/xcq-code/sip-si-assistant/releases/tag/v1.0
+输出不是一份“看起来很美”的报告，而是能落到具体网络、具体坐标、具体线宽的数；能用 CLI 跑，也能被脚本 / CI / MCP 调用。
 
-## 30 秒上手
+## 目标用户与使用场景
 
-```bash
-pip install numpy scipy          # scipy 可选；没有就退回共轭梯度
-python cli.py plan --layers 4 --total 1.6 --targets "L1:se:50,L1:diff:100@0.2"
-python cli.py board --json out/p_rk3566.json
-python cli.py eye --json out/p_rk3566.json --net EDP_TX_D0P --rate 5 --rj 2
-```
+| 用户 | 典型场景 | 现在的问题 | sip 给什么 |
+|---|---|---|---|
+| 硬件工程师 / 学生 | 画板前选叠层、定线宽 | 只靠经验或在线计算器，换板厂/换叠层就失准 | 24 套嘉立创叠层逐套反解，给线宽 + ±10% 窗口 |
+| 硬件工程师 | 画完板、打样前自检 | DRC 只查间距/短路，不查阻抗、回流、跨分割 | `board` 一次查六类问题，落到坐标与网络 |
+| 高速接口设计者 | PCIe/USB/HDMI/MIPI/DDR 判定 | 有实测值，但没有统一判据 | 12 个接口的容差/回损/插损/眼高门限，逐项给结论 |
+| 需要改板的人 | 补回流孔、改线宽、换叠层 | 报告看完还要手工改，容易漏 | `fixw` / `fix_stitch.py` 改完复导复测 |
+| Agent / CI 开发者 | 把 SI 检查接进自动化 | 商业工具重、接口闭、难集成 | CLI + MCP（`sip_cli`），结构化结果可卡门禁 |
 
-三条命令分别回答：叠层怎么选、这块板哪里不对、这条线眼图还剩多少。
+## 目标验收表
 
-![三条命令的终端输出](out/readme_quickstart.png)
+> 完整的逐项证据、命令与限制见 [`验收表.md`](验收表.md)。下表是 README 内的摘要，状态按“有没有可复现证据”判定。
 
-装成命令：`pip install -e .`，之后把上面的 `python cli.py` 换成 `sip` 即可（例如 `sip board --json ...`）。只想跑脚本就不装，`pip install numpy scipy` 足够。
-
-| 你想知道 | 一条命令 | 输出 |
-|---|---|---|
-| 该选哪套叠层 | `plan --layers 4 --total 1.6 --targets ...` | 推荐叠构 + 每层线宽 + ±10% 窗口 |
-| 这块板哪里不对 | `board --json out/p_rk3566.json` | 阻抗 / 颈缩 / 回流孔 / 差分失配 / 跨分割 / 串扰 |
-| 这条线能不能跑 5G | `link --json ... --net ... --protocol pcie2` | S11 / 插损 / 眼高 / 逐项判定 |
-| 差分 100Ω 该画多宽 | `diff ... --z 100 --gap 0.2` | 线宽 173.2µm，复核 99.6Ω |
-| 眼图还剩多少 | `eye ... --rate 5 --rj 2` | DJ / RJ / TJ / 浴盆 / 眼宽 |
-| 改动有没有弄坏别的板 | `baseline out/p_*.json --compare old.csv` | 8 板基线，标出退化项 |
-
-## 为什么不是"又一个阻抗计算器"
-
-常见做法是把 IPC-2141 或 Hammerstad 公式抄一遍，输入 w/h/εr 出一个数。这个工具在四件事上做了实质推进：
-
-**1. 双引擎互校，而不是单点公式。**
-一个闭式解析引擎（Hammerstad-Jensen 微带 / Cohn 带状线与耦合带状线 / 共面波导），一个二维准静态场求解引擎（有限体积 + 稀疏直接解，无 scipy 时退回共轭梯度，非均匀网格）。两者对同一几何各算一遍，偏差超过阈值就报警——因为闭式公式在厚铜、窄线、多层介质下会失效。实测：1oz 铜厚相对 0.21mm 介质，闭式公式会把 68Ω 算成 62Ω。
-
-**2. 用板厂的真实工艺参数，而不是教科书理想值。**
-- 成品铜厚：外层 1oz → 1.6mil(0.0406mm)，内层 0.5oz → 0.6mil（压合前棕化损耗约 13%）
-- 半固化片分型号 Dk：7628=4.4、3313=4.1、1080=3.91、2116=4.16；芯板 4.6
-- 共形防焊：基材面 C1=1.2mil、铜面 C2=0.6mil、Dk=3.8（场求解里按走线形状共形铺设，不是当均匀层）
-- 蚀刻梯形：线顶比线底窄 0.7mil
-
-这几项加起来能把同一根线的阻抗挪动 2Ω 以上，正是"算 50Ω、回来 53Ω"的常见来源。
-
-**3. 从阻抗反推叠层，而不是从叠层正算阻抗。**
-输入是 `L1 50Ω 单端 / L1 90Ω 差分 / L4 100Ω 差分`，工具遍历 17 套 4 层 1.6mm 叠构，逐套反解线宽，淘汰"线宽贴 90µm 工艺下限"和"阻抗不可达"的方案，再按工艺余量排序，输出推荐叠层 + 每层线宽 + ±10% 窗口。
-
-**4. 跟真实工程对接。**
-`PCB_Layer.getStackup()` 读出的 Dk、介质厚度、铜厚直接进求解器。对一块实际的 2 层 1.6mm FR4 板：0.30mm 线是 **122Ω**，同样线宽在 4 层 7628 叠层上是 **55Ω**；要在这块 2 层板上做 50Ω，线宽得画到 **2.84mm** —— 这就是"要控阻抗必须先换叠层"的数值证据，而不是经验之谈。
-
-## 校验（这是它能被信的理由）
-
-| 用例 | 参照 | 参照值 | 场求解 | 偏差 |
+| # | 立项目标 | 本版实现 | 可核验证据 | 状态 |
 |---|---|---|---|---|
-| 微带 w=0.15/0.20/0.30, h=0.21, Dk4.4 | Hammerstad-Jensen | 82.75 / 72.71 / 59.13 | 82.15 / 73.78 / 58.80 | −0.7% ~ +1.5% |
-| 带状线 w=0.15/0.20/0.30, b=0.40, Dk4.6 | Cohn | 54.36 / 46.86 / 36.91 | 53.88 / 47.08 / 37.08 | −0.9% ~ +0.5% |
-| 差分带状线 w=0.15 s=0.20 b=0.36 Dk4.2 | Cohn（官方 101Ω 基准） | 100.99 | 101.08 | +0.1% |
-| 偶模 耦合带状线 w=0.15/0.20/0.30 | Cohn（偶模闭式） | 106.8 / 91.9 / 68.1 | 100.3 / 86.8 / 64.5 | −5.4% ~ −6.0% |
+| 1 | 读取真实 PCB 工程 | 走嘉立创 EDA 扩展 API 读 `.eprj3`，不是解析导出文件 | `sip/eda.py`、`eda/read_stackup.js`；8 块真实板实测（仓库保留 `out/p_rk3566.json`） | 达成 |
+| 2 | 板厂真实叠层与工艺 | 24 套嘉立创叠层（4 层 1.6mm×17、4 层 1.0mm×3、6 层 1.6mm×4） | `sip/jlc.py`；`sip lib --layers 4 --total 1.6` | 达成 |
+| 3 | 联合求解层数/层序/参考面/线宽线距 | 给定目标阻抗，遍历叠构反解线宽，按工艺余量排序 | 案例 1；`sip plan` | 达成 |
+| 4 | 六类板级检查 | 逐段阻抗、颈缩、回流地孔、差分失配、跨分割、串扰 | 案例 2；`sip board --json out/p_rk3566.json` | 达成 |
+| 5 | 高速协议判据 | 12 个接口的容差/回损/插损/眼高门限，逐项判定 | `sip link --protocol pcie2`；`tests/test_protocol.py` | 达成 |
+| 6 | BGA 扇出密度与试扇出 | 最近邻 pitch + 凸包环号 + 极坐标落点 | `sip/fanout.py`；`tests/test_fanout.py`；RK3576 158/167、eMMC 3/8 | 达成 |
+| 7 | 规则写回工程 | 补缝合孔、改线宽、文件层追加叠层 | `sip fixw`、`tools/fix_stitch.py`；8→16 孔、12→14mil 后 50.6Ω | 达成（叠层写回受 API 限制） |
+| 8 | 差分 / DDR / 背钻（扩展） | 奇偶模两次场解、byte lane 等长、λ/4 残桩与背钻深度 | `sip diff/ddr/via`；`tests/test_diff.py`、`test_ddr.py`、`test_via.py` | 达成 |
+| 9 | 眼图 / IBIS（扩展） | PRBS7 过信道、DJ/RJ/TJ、浴盆、IBIS-lite 一阶极点 | 案例 3；`sip eye`；`tests/test_jitter.py` | 达成（一阶模型，有边界） |
+| 10 | 多板回归（扩展） | 8 板基线，眼宽/TJ 纳入退化对比 | `tools/baseline.py`；`out/baseline.csv`；退化 demo | 达成 |
 
-偶模偏 5~6% 是系统性的：解析解不计铜厚，场解带 1oz 梯形铜。奇模那三行的偏差在 ±1.5% 内。
-
-网格收敛：同一截面 refine=1 → 66.00Ω，refine=2 → 65.88Ω（0.18%）。单次求解 76~180ms / 9k~10k 节点。串扰的奇偶模对拍则验证 k 在 refine 1→3 之间只动 0.001（0.624→0.623）。
+**没有纳入本版、也不冒充的能力**：全波 3D / 模态转换、过孔 S 参数、频散与铜箔粗糙度、自动 BGA 打孔、替代 DRC。详见文末[能力边界](#能力边界写在明处)。
 
 ## 快速开始
 
+### 1. 环境要求
+
+- Python **3.10+**
+- `numpy` 必需；`scipy` 可选（有则用稀疏直接解，细网格快一个量级，没有就退回共轭梯度）
+- 不需要联网，不需要打开 EDA 就能跑离线案例；只有读 `.eprj3` / 写回时才需要 `lceda-pro` CLI 会话
+- Windows / macOS / Linux 均可；仓库内的演示几何是 `out/p_rk3566.json`
+
+### 2. 安装
+
 ```bash
-pip install numpy              # 必需
-pip install scipy              # 可选：有则用稀疏直接解，细网格快一个量级；没有就退回 CG
-# 想跑厂商实测才需要设这两个（key 不写进仓库）
-# $env:SIP_API_BASE="https://.../v1"; $env:SIP_API_KEY="sk-..."
+git clone https://github.com/xcq-code/sip-si-assistant.git
+cd sip-si-assistant
 
-python cli.py plan --layers 4 --total 1.6 --planes 2,3 \
-  --targets "L1:se:50,L1:diff:90@0.15,L4:se:50,L4:diff:100@0.15"
+# 建议用虚拟环境
+python -m venv .venv
+# Windows PowerShell
+.\.venv\Scripts\Activate.ps1
+# macOS / Linux
+# source .venv/bin/activate
 
-python cli.py find --stackup JLC04161H-7628 --layer 1 --kind microstrip --z 50 --planes 2,3
+# 安装成命令（推荐）
+pip install -e .
 
-# 差分阻抗（奇偶模两次场解）、DDR 等长、过孔残桩
-python cli.py diff --stackup JLC04161H-7628 --layer 2 --w 0.15 --gap 0.2 --protocol pcie3
-python cli.py ddr --json out/p_rk3576.json
-python cli.py via --json out/p_rk3576.json --rate 6.4
-
-# 拿一块真板跑全流程（仓库里带了一份导出好的几何）
-python cli.py board --json out/p_rk3566.json
-python cli.py link  --json out/p_rk3566.json --net PCIE_RX_4G --protocol pcie2
-python tools/draw_link.py out/p_rk3566.json PCIE_RX_4G 5.0 out/link_pcie.png
+# 或者只装依赖、直接 python cli.py
+pip install numpy scipy
 ```
 
-## 目录
+安装后 `sip --help` 应能看到 `lib/solve/find/plan/board/link/diff/ddr/via/eye/fanout` 等子命令。
 
+### 3. 三个可运行案例
+
+三个案例都用仓库自带的 `out/p_rk3566.json` 或叠层库，不需要 EDA、不需要模型 key。命令里的 `sip` 等价于 `python cli.py`。
+
+#### 案例 1：叠层规划与线宽反解
+
+```bash
+sip plan --layers 4 --total 1.6 --targets "L1:se:50,L1:diff:100@0.2"
 ```
-sip/core.py      闭式解析（椭圆积分、Hammerstad、Cohn、CPW）+ 截面数据结构
-sip/fdm.py       二维准静态场求解器（FVM + 稀疏直接解/CG，含铜厚/梯形/共形防焊）
-sip/jlc.py       嘉立创叠层库（24 套）与工艺常量
-sip/engine.py    求解、反解、工艺窗口、敏感度、叠层规划
-sip/eda.py       工程叠层解析与一致性校验
-sip/board.py     板级检查：逐段阻抗、颈缩、回流地孔、差分失配、跨分割、串扰
-sip/plane.py     参考面连续性：铜区点包含判定 + 走线跨槽定位
-sip/xtalk.py     同层平行线检测 + 奇偶模耦合系数 + NEXT 估计
-sip/budget.py    链路预算：ABCD 级联 → S 参数 → 冲激响应 → 眼高/眼宽
-sip/protocol.py  12 个接口的判据表（阻抗/回损/插损/眼高）+ 逐项判定
-sip/diff.py      差分阻抗：奇模/偶模两次场解 → Zdiff/Zcomm + 网格收敛判定
-sip/ddr.py       DDR 等长与拓扑：byte lane 组内偏移、DQS-DQ、CK-地址、多点负载
-sip/via.py       过孔残桩 λ/4 谐振与反焊盘电容（按通孔最坏假设）
-sip/jitter.py    眼图抖动：PRBS7 过信道 → DJ(ISI)、RJ/TJ、浴盆曲线
-sip/ibis.py      IBIS-lite：Ramp/C_comp/封装 RLC 折成一阶极点
-sip/fanout.py    BGA 扇出密度：最近邻 pitch + 凸包环号 + 极坐标试落孔
-sip/report.py    内联 SVG 的 HTML 报告
-cli.py           命令行入口（lib/solve/find/plan/rules/sens/check/board/link/diff/ddr/via/eye/fanout/fixw/fix）
-pyproject.toml   pip install -e . → sip 命令入口；CI 跑 44 项用例
-build_report.py  生成校验 + 规划报告
-tools/draw_split.py  跨分割检测结果的俯视图
-tools/draw_xtalk.py  最响的一对串扰：整板俯视 + 耦合区放大
-tools/plan_stitch.py 缝合地孔落点求解（8 方向 × 6 半径 + 间距校验）
-tools/fix_stitch.py  闭环一条命令：算落点 → 打孔存盘 → 复导 → 复检
-tools/draw_link.py   链路预算三联图（眼图 / 眼高-阻抗 / S 参数）
-tools/scan_real.py   批量扫多块真实板，出对照表
-tools/baseline.py    多板回归基线：同一组检查跑多块板，落 CSV，下次对比看退化
-tools/make_eye_plot.py 抖动四联图（波形 / DJ 直方图 / 浴盆 / S21）
-tools/verify_vendors.py 同一道题实测多家模型：谁真的会调工具、结论对不对
-eda/*.js         lceda-pro CLI 桥接脚本（读叠层 / 导几何 / 导引脚 / 打孔 / 改线宽 / 造验证板）
+
+预期输出的第一推荐（实测）：
+
+```text
+[1] JLC04161H-7628  总厚 1.598mm  罚分 -0.13
+    L1 单端微带   50Ω  w=338um
+    L1 差分微带   100Ω  w=212um  s=200um
 ```
+
+说明：`--targets` 的格式是 `层:类型:目标[@线距]`；工具会遍历 4 层 1.6mm 叠构，淘汰贴工艺下限/不可达方案，按工艺余量排序。第一推荐不是硬编码，换 `--total 1.0` 或 `--planes` 会换结果。
+
+#### 案例 2：整板 SI 检查
+
+```bash
+sip board --json out/p_rk3566.json
+```
+
+预期输出的关键行（实测）：
+
+```text
+PCB PCB-V1.1.0  走线 14103 段 / 网络 580 / 过孔 1896
+叠层 4 层，计算总厚 1.586mm
+问题：换层无回流地孔 ×23；线宽突变 ×9；跨分割回流断裂 ×6；平行走线串扰 ×3；差分对内失配 ×1；参考面缺失 ×1
+串扰：筛出 414 对平行线，24 对做奇偶模场解，最响 -17.8dB（3 对超 -30dB）
+```
+
+预期：命令退出码 0；上面六类问题的计数与 `out/p_rk3566.json` 对应；每条问题都能在输出里看到网络名和坐标。
+
+#### 案例 3：眼图与抖动
+
+```bash
+sip eye --json out/p_rk3566.json --net EDP_TX_D0P --rate 5 --rj 2
+```
+
+预期输出的关键行（实测）：
+
+```text
+EDP_TX_D0P  5 Gb/s  UI 200.0ps  PRBS7（63 个穿越点）
+眼高 0.820   眼宽@BER 1e-12  0.850 UI
+DJ 2.0ps  RJ(rms) 2.0ps  TJ 30.1ps（0.150 UI）
+```
+
+预期：眼高 0.820、眼宽 0.850UI、DJ 2.0ps、TJ 30.1ps；数值随 `--rj` 改变，但 `--rj 2` 时应对上。`--ibis tests/test_drv.ibs` 可复现 IBIS-lite 串接后的眼高下降。
+
+#### 4. 跑完整测试
+
+```bash
+# macOS / Linux
+for f in tests/test_*.py; do echo "== $f"; python "$f" || exit 1; done
+
+# Windows PowerShell
+Get-ChildItem tests\test_*.py | ForEach-Object {
+  Write-Host "== $($_.Name)"
+  python $_.FullName
+  if ($LASTEXITCODE -ne 0) { exit 1 }
+}
+```
+
+预期：11 个测试脚本、44 项用例全部输出 `ok ...`，退出码 0。CI 也在 GitHub Actions 的 Python 3.11 / 3.12 上跑同一组用例。
+
+## 演示视频
+
+- 完整版（2 分 53 秒，GitHub Release v1.4）：https://github.com/xcq-code/sip-si-assistant/releases/download/v1.4/sip_demo.mp4
+- Release 页：https://github.com/xcq-code/sip-si-assistant/releases/tag/v1.4
+- 视频简介已带参赛话题：`#嘉立创EDA AI生态热身赛`
+
+视频不是录屏配音的“功能清单”，按“真实输入 → 操作 → 结果 → 条件变化/异常”组织：
+
+| 视频段 | 展示内容 | 对应验收 |
+|---|---|---|
+| 0:00–1:39 | v1.0 正片：DRC 管不到的问题、8 块真实板、串扰、补缝合孔、链路预算、协议判定、BGA、写回、多模型 | 目标 4/5/6/7 |
+| 1:39–2:53 | v1.4 增量：差分反解、DDR 蛇形、过孔背钻、眼图/IBIS、多板基线退化 | 目标 8/9/10 |
+
+**条件变化与异常处理**（视频里实际跑到的）：
+
+- `via --stub 12 --rate 25`：把残桩从默认值改成 12mm，谐振点掉到 3.0GHz，工具明确说“余量不足”，不是只报 PASS；
+- `tools/make_degrade.py` 造一块把 `PCIE20_RXN` 拉长 1.45× 的退化板，`baseline --compare` 只报 `eye_h 0.827→0.806`，其他板不误报；
+- 差分网络没给 `-pair` 时，PCIe 的差分阻抗项显示 `—` 并写原因，不编一个数；
+- MCP 通道禁用 `fixw`，改板必须在本地 CLI 显式执行。
+
+**完成情况与限制**：10 项目标都有可核验证据（写回类需 `lceda-pro` 会话）；一阶模型/写回 API/网格收敛等边界见[能力边界](#能力边界写在明处)；复现命令见上。
+
+## 模型兼容性
+
+这一项是加分项，不是本工具的计算依赖：`sip` 的求解、检查、写回全部本地完成，模型只负责“决定调哪条命令、把数读回来”。
+
+同一版本 **v1.4.0**、同一道题（`PCIE_RX_4G`，5Gb/s，PCIe 2.x）、同一个 `sip_cli` 入口，10 个模型里 **9 个兼容**（唯一未通过的那家网关拒绝 `tools` 参数，即不支持 function calling）。
+
+| 厂商 | 模型 / 版本 | 工具调用 | 结论 |
+|---|---|---|---|
+| DeepSeek | `deepseek-v4.1-flash-1017` | ✓ | 通过 |
+| 智谱 | `glm-5.3` | ✓ | 通过 |
+| 月之暗面 | `kimi-k3.1-pro` | ✓ | 通过 |
+| 阿里云 | `qwen3.8-27b` | ✓ | 通过 |
+| 上海 AI Lab | `intern-s2` | ✓ | 通过 |
+| 网关别名（厂商未标注） | `Agents-A1` / `Atria-Dawn` / `Sage-A1.5` / `Sage-S2.1-Flash` | ✓ | 通过 |
+| 网关别名（厂商未标注） | `Sage-A1.5-Taiyi` | ✗ | 未通过（不支持 tools） |
+
+测试样例、预期结果、运行命令与原始记录见 [`模型兼容性.md`](模型兼容性.md) 和 [`out/vendor_verify.md`](out/vendor_verify.md)。判分不只看“答得像”，而是必须出现工具算出的眼高/阻抗读数；允许最后一位小数在 `0.958~0.959`、`79.9~80.0` 之间浮动。
+
+## 开发记录
+
+仓库保留了从骨架到 v1.4 的 **19 个连续提交**（合规修订另计），按功能拆分，提交顺序与实现顺序一致；每个阶段都有可运行的代码或文档，不是最后一次性上传一个成品。
+
+| 阶段 | 代表提交 | 内容 |
+|---|---|---|
+| 骨架与叠层库 | `b3c5f23` | CLI、双引擎、24 套叠层、板级检查、报告 |
+| MCP 与演示 | `127c881` | MCP server、模型实测、演示视频、提交材料 |
+| 差分/DDR/背钻 | `32b86e8` | 奇偶模场解、byte lane、残桩谐振 |
+| 从查到改 | `b9c7b04` | 差分反解、DDR 蛇形、背钻、多板基线 |
+| 规则与眼图 | `40b562f` / `cd7f12a` | 规则表、MCP 开放、抖动分解、IBIS-lite |
+| v1.4 收尾 | `d7fad0c` / `f32a8aa` | 基线眼宽/TJ、CI、pip 入口、README 首屏 |
+
+完整时间线（含本地开发时间与 GitHub 推送时间）见 [`开发记录.md`](开发记录.md)。CI 运行记录：<https://github.com/xcq-code/sip-si-assistant/actions/workflows/test.yml>。
+
+## 仓库结构
+
+```text
+sip/                 核心：闭式解析、FDM 场解、叠层库、板级检查、协议、差分/DDR/过孔/眼图
+cli.py               CLI 入口（plan/board/link/diff/ddr/via/eye/fanout/fixw…）
+mcp_server.py        MCP server（一个 sip_cli 工具）
+tools/               批量扫描、基线、回归退化、画图、模型实测
+tests/               11 个测试脚本 / 44 项用例；fixture 与 IBIS 样例
+eda/                 嘉立创 EDA CLI 桥接脚本（读叠层/导几何/打孔/改线宽）
+out/p_rk3566.json    演示板几何（仓库内唯一保留的完整板数据）
+out/baseline.csv     8 板基线
+pyproject.toml       pip install -e . → sip 命令
+```
+
+## 技术细节
+
+以下是实现与逐项校验，按能力分章；不关心细节可以只看上面的验收表和三个案例。
 
 ## 板级检查：从"算一根线"到"查一整块板"
 
@@ -674,7 +763,7 @@ EDP_TX_D0P  5 Gb/s  UI 200.0ps  PRBS7（63 个穿越点）
 
 ![眼图抖动四联图](out/eye_edp.png)
 
-## 在模型 / Agent 里用
+## 在模型 / Agent 里用（MCP）
 
 工具生态赛道的"复用"，最后落在一件事上：别的 Agent 能不能直接调用它。所以除了 CLI，还给了 MCP：
 
@@ -698,7 +787,7 @@ Claude Desktop（Windows：`%APPDATA%\Claude\claude_desktop_config.json`；macOS
 
 期望它调 `link`（要全板体检就先 `board`），并引用工具算出的眼高（≈0.96）、阻抗（≈80Ω）、回损 −13.3dB、插损 0.48dB，而不是凭记忆答"应该没问题"。
 
-**同一道题实测**（`tools/verify_vendors.py`）：把 `sip_cli` 用 OpenAI function-calling 协议挂给多家模型，只给一个工具入口，问同一个问题——「RK3566 的 `PCIE_RX_4G` 在 5Gb/s 下按 PCIe 2.x 判据合不合规」。判分只看兼容性：是否成功调用工具、是否引用了工具算出来的数（眼高 0.959 / 阻抗 79.9Ω / 回损 −13.3dB / 插损 0.48dB）。
+**同一道题实测**（`tools/verify_vendors.py`）：把 `sip_cli` 用 OpenAI function-calling 协议挂给多家模型，只给一个工具入口，问同一个问题——「RK3566 的 `PCIE_RX_4G` 在 5Gb/s 下按 PCIe 2.x 判据合不合规」。判分只看兼容性：是否成功调用工具、是否引用了工具算出来的数（眼高 0.958 / 阻抗 80.0Ω / 回损 −13.3dB / 插损 0.48dB）。
 
 结果：**10 个模型里 9 个兼容**（唯一没通过的那家网关拒绝了 `tools` 参数，即不支持 function calling）。记录见 [`out/vendor_verify.md`](out/vendor_verify.md)，每家实际执行的命令都在里面。结论是朴素的一条：**能调工具的模型都能拿到同一组数**——这也是这个工具存在的意义，判断不该来自模型的记忆。
 
@@ -729,3 +818,7 @@ Claude Desktop（Windows：`%APPDATA%\Claude\claude_desktop_config.json`；macOS
 ## 复现报告里的数字
 
 `python build_report.py` 会重跑全部校验与演示，输出 `out/report.html`。报告里的每个数字都来自本次计算，没有硬编码。
+
+## 许可
+
+MIT License，见 [`LICENSE`](LICENSE)。

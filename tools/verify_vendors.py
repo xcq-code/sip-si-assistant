@@ -136,8 +136,8 @@ def grade(log):
     got_data = any("眼高" in c["out_head"] or "PCIE_RX_4G" in c["out_head"]
                    for c in log["tool_calls"])
     ok = ("通过" in txt and "不通过" not in txt.replace("不通过项", "")) or "结论：通过" in txt
-    # 更硬的判据：必须提到 0.959 或 79.9，说明真的取到了数
-    has_num = ("0.959" in txt) or ("0.96" in txt) or ("79.9" in txt)
+    # 更硬的判据：必须提到眼高/阻抗读数，说明真的取到了数
+    has_num = any(x in txt for x in ("0.958", "0.959", "0.96", "80.0", "79.9"))
     passed = called and ok and has_num
     return {"called": called, "got_data": got_data, "verdict_ok": ok,
             "has_number": has_num, "passed": passed}

@@ -358,7 +358,7 @@ def cmd_link(a):
         rows = B.sweep_width(b, a.net, a.rate, zref=a.z0, refine=a.refine)
         base = next((x for x in rows if abs(x["w_dev"]) < 1e-6), None)
         for x in rows:
-            mark = " ←当前" if base is x else ""
+            mark = " <-当前" if base is x else ""
             print(f"    {x['w_um']:6.1f}µm ({x['w_dev']*100:+4.0f}%)  Z={x['z']:5.1f}Ω  "
                   f"S11={x['s11_db']:6.1f}dB  eye={x['eye']:.3f}{mark}")
     if a.json_out:
