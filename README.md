@@ -512,22 +512,25 @@ RK3576 上最长残桩 1.22mm → 谐振 29GHz，对 6.4Gb/s（奈奎斯特 3.2G
 
 ## 多板回归：8 块板跑成一条基线
 
-单块板查得再细，也回答不了"这次改动有没有把别的板弄坏"。`tools/baseline.py` 把便宜的检查（DDR 等长、过孔残桩、板级统计）一次跑在多块板上，落成 CSV，下次带 `--compare` 就能看出哪块板的哪个指标变差了：
+单块板查得再细，也回答不了"这次改动有没有把别的板弄坏"。`tools/baseline.py` 把便宜的检查（DDR 等长、过孔残桩、板级统计、每板一条眼图）一次跑在多块板上，落成 CSV，下次带 `--compare` 就能看出哪块板的哪个指标变差了：
 
 ```bash
 python tools/baseline.py out/p_*.json --out out/baseline.csv
 python tools/baseline.py out/p_*.json --compare out/baseline.csv
+python tools/baseline.py out/p_*.json --no-eye          # 只跑几何三项
 ```
 
 ```
-board,layers,nets,tracks,vias,ddr_groups,ddr_fail,dq_spread_max,ck_delta,stub_max,via_risk,thickness
-p_drone.json,2,66,777,234,0,0,0,0.0,0.018,0,1.58
-p_f1c200s.json,4,55,638,136,0,0,0,0.0,0.253,0,1.586
-p_fpga.json,6,265,9522,701,2,0,0.107,10.814,0.831,0,1.538
+board,layers,nets,tracks,vias,ddr_groups,ddr_fail,dq_spread_max,ck_delta,stub_max,via_risk,thickness,eye_net,eye_len_mm,eye_h,eye_w_ui,dj_ps,tj_ps
+p_drone.json,2,66,777,234,0,0,0,0.0,0.018,0,1.58,USART1_TX,25.39,0.625,0.909,4.13,18.2
+p_fpga.json,6,265,9522,701,2,0,0.107,10.814,0.831,0,1.538,HDMI_DATA1_P,14.3,1.009,0.929,0.16,14.23
+p_rk3576.json,10,656,24118,2065,12,4,3.29,3.66,1.22,0,1.58,PCIE0_RXN,38.73,0.984,0.929,0.16,14.22
 ...
 ```
 
-八块板从 2 层 66 网络到 10 层 656 网络，全部跑完约十几秒。基线不追求"全"，追求"每次都能跑"——逐段场解那种分钟级的检查留给 `board`，基线只盯会随布局改动而变的量：组内极差、CK 偏差、最长残桩。`--compare` 只报变差的项（`ddr_fail`、`dq_spread_max`、`stub_max`、`via_risk`），没有退化就明确说"没有退化"。
+眼图列不是全板普查：每块板按"协议优先级 + 长度"挑一条代表网络（PCIE/USB/HDMI/SATA/EDP/LPDDR/DDR/MIPI/DQS/CLK），排除电源与复位/使能/热插拔/参考时钟这类控制线；统一在 **5Gb/s、RJ 1ps RMS、BER 1e-12** 下算，所以同一块板前后可比，不同板之间只看趋势。没有高速网络的板会退到最长的 TX/RX/DATA 信号线，仍标出网络名，避免拿 BVIN 这种电源轨算眼图。
+
+八块板从 2 层 66 网络到 10 层 656 网络，含眼图全部跑完约 2 秒。基线不追求"全"，追求"每次都能跑"——逐段场解那种分钟级检查留给 `board`。`--compare` 报变差的项：`ddr_fail`、`dq_spread_max`、`stub_max`、`via_risk` 任一变大；`eye_h` / `eye_w_ui` 掉超过 0.02；`dj_ps` / `tj_ps` 涨超过 1ps；基准网络变了会单独提示"不可直接跨网络比较"。没有退化就明确说"没有退化"。
 
 ## BGA 扇出：pitch 决定一切
 

@@ -15,7 +15,7 @@ INCLUDE = [
     "eda/clean_split_board.js", "eda/export_pads.js", "eda/apply_width.js",
     "tests/test_xtalk.py", "tests/test_board.py", "tests/test_plane.py", "tests/test_budget.py",
     "tests/test_protocol.py", "tests/test_fanout.py", "tests/test_diff.py",
-    "tests/test_ddr.py", "tests/test_via.py", "tests/test_jitter.py",
+    "tests/test_ddr.py", "tests/test_via.py", "tests/test_jitter.py", "tests/test_baseline.py",
     "tests/fixture.json", "tests/fixture_xt.json", "tests/test_drv.ibs",
 ]
 missing = [f for f in INCLUDE if not (ROOT / f).exists()]

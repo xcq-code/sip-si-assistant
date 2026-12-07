@@ -77,8 +77,9 @@ python cli.py ddr --json out/p_rk3576.json [--tol-dq 2] [--tol-dqs 2] [--tol-ck 
 python cli.py via --json out/p_rk3576.json --rate 6.4 [--target-stub 0.25]
 python cli.py via --stackup JLC04161H-7628 --stub 12 --rate 25    # what-if
 
-# 17. 多板回归基线：同一组检查跑多块板，落 CSV，下次对比看退化
+# 17. 多板回归基线：DDR/残桩/统计/每板一条眼图，落 CSV，下次对比看退化
 python tools/baseline.py out/p_*.json --out out/baseline.csv [--compare out/baseline.csv]
+python tools/baseline.py out/p_*.json --rate 5 --rj 1 --no-eye
 
 # 18. 把目标阻抗导成规则表（层号/类型/目标/线宽/线距/复核值）
 python cli.py rules --stackup JLC04161H-7628 --planes 2,3 \
@@ -126,6 +127,10 @@ CK 与地址/命令差，并把每条网络当图判拓扑（无分支且 total/
 `--ibis` 读 `.ibs` 的 `Ramp`/`C_comp`/`[Package]` RLC，折成一阶极点串到 S21（不做 V-I 非线性）；
 `--s2p` 导出单端 2 端口 Touchstone。实测 EDP 5Gb/s、86mm、Z 86.7Ω：不加 IBIS 眼高 0.820 / DJ 2.0ps，
 加 PCIe TX 模型（tr 54ps / C 1.2pF / L 1.8nH）后 0.713 / 12.4ps / TJ 40.6ps。
+
+**多板基线**：`tools/baseline.py` 每块板按"协议优先级 + 长度"挑一条代表网络算眼图/抖动（排除电源、复位、使能、热插拔、参考时钟），
+统一 5Gb/s / RJ 1ps / BER 1e-12；无高速网络时退到最长 TX/RX/DATA 信号并标出网络名。
+`--compare` 除 `ddr_fail`/`dq_spread_max`/`stub_max`/`via_risk` 变大外，还报 `eye_h`/`eye_w_ui` 掉 >0.02、`dj_ps`/`tj_ps` 涨 >1ps；基准网络变了只提示不判退化。
 
 **BGA 扇出**：`sip/fanout.py` 不比规则栅格，用最近邻 pitch + 凸包距离定环号，再用极坐标搜索给
 每个需要打孔的球找落点。输出"空板容量"（能放多少 dogbone 孔）与"已落孔数"（工程里真实的），

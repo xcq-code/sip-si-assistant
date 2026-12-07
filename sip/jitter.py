@@ -118,8 +118,10 @@ def analyze(segs: list[dict], rate_gbps: float, rj_ps: float = 0.0,
         bathtub.append({"offset_ui": float(x), "log10_ber": math.log10(max(p_err, 1e-18))})
 
     ew = max(0.0, 1.0 - tj) * (1.0 - 2.0 * xtalk_lin)
+    ey = budget.eye(s, dt, rate_gbps, xtalk_lin)
     return {
         "ok": True, "ui_ps": ui * 1e12,
+        "eye_height": ey["height"], "pda_width_ui": ey["width_ui"],
         "dj_pp_ui": dj, "dj_pp_ps": dj * ui * 1e12,
         "rj_rms_ui": rj, "rj_rms_ps": rj_ps,
         "tj_ui": tj, "tj_ps": tj * ui * 1e12,
