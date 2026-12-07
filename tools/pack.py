@@ -3,13 +3,14 @@ import zipfile
 
 ROOT = pathlib.Path(".")
 INCLUDE = [
-    "README.md", "SKILL.md", "cli.py", "build_report.py", "mcp_server.py",
+    "README.md", "SKILL.md", "pyproject.toml", "cli.py", "build_report.py", "mcp_server.py",
     "sip/__init__.py", "sip/core.py", "sip/fdm.py", "sip/jlc.py", "sip/engine.py",
     "sip/eda.py", "sip/board.py", "sip/plane.py", "sip/xtalk.py", "sip/report.py",
     "sip/budget.py", "sip/protocol.py", "sip/fanout.py", "sip/diff.py", "sip/ddr.py", "sip/via.py",
     "sip/jitter.py", "sip/ibis.py",
     "tools/plan_stitch.py", "tools/fix_stitch.py", "tools/draw_stitch.py",
-    "tools/verify_vendors.py", "tools/make_video.py", "tools/draw_split.py", "tools/draw_xtalk.py", "tools/draw_link.py", "tools/scan_real.py", "tools/compare.py", "tools/baseline.py", "tools/make_eye_plot.py", "tools/make_baseline_plot.py", "tools/make_voice14.py", "tools/make_video14.py", "tools/make_degrade.py",
+    "tools/verify_vendors.py", "tools/make_video.py", "tools/draw_split.py", "tools/draw_xtalk.py", "tools/draw_link.py", "tools/scan_real.py", "tools/compare.py", "tools/baseline.py", "tools/make_eye_plot.py", "tools/make_baseline_plot.py", "tools/make_voice14.py", "tools/make_video14.py", "tools/make_degrade.py", "tools/make_readme_card.py", "tools/make_close_overlay.py",
+    ".github/workflows/test.yml",
     "eda/export_geometry.js", "eda/read_stackup.js", "eda/apply_stitch.js",
     "eda/delete_vias.js", "eda/upgrade_4layer.py", "eda/build_split_board.js",
     "eda/clean_split_board.js", "eda/export_pads.js", "eda/apply_width.js",

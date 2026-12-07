@@ -2,6 +2,8 @@
 
 #嘉立创EDA AI生态热身赛
 
+[![tests](https://github.com/xcq-code/sip-si-assistant/actions/workflows/test.yml/badge.svg)](https://github.com/xcq-code/sip-si-assistant/actions/workflows/test.yml)
+
 给一组目标阻抗，直接给出**能下单的叠层结构与每层线宽**；也能读出现有工程的真实叠层，告诉你差多少。再往下走一步：查一整块板、改一处板、判合不合规。
 
 > 这版工具里没有"器件"——它打交道的对象是叠层材料：铜箔、半固化片、芯板、防焊油墨。
@@ -25,6 +27,10 @@ python cli.py eye --json out/p_rk3566.json --net EDP_TX_D0P --rate 5 --rj 2
 ```
 
 三条命令分别回答：叠层怎么选、这块板哪里不对、这条线眼图还剩多少。
+
+![三条命令的终端输出](out/readme_quickstart.png)
+
+装成命令：`pip install -e .`，之后把上面的 `python cli.py` 换成 `sip` 即可（例如 `sip board --json ...`）。只想跑脚本就不装，`pip install numpy scipy` 足够。
 
 | 你想知道 | 一条命令 | 输出 |
 |---|---|---|
@@ -114,6 +120,7 @@ sip/ibis.py      IBIS-lite：Ramp/C_comp/封装 RLC 折成一阶极点
 sip/fanout.py    BGA 扇出密度：最近邻 pitch + 凸包环号 + 极坐标试落孔
 sip/report.py    内联 SVG 的 HTML 报告
 cli.py           命令行入口（lib/solve/find/plan/rules/sens/check/board/link/diff/ddr/via/eye/fanout/fixw/fix）
+pyproject.toml   pip install -e . → sip 命令入口；CI 跑 44 项用例
 build_report.py  生成校验 + 规划报告
 tools/draw_split.py  跨分割检测结果的俯视图
 tools/draw_xtalk.py  最响的一对串扰：整板俯视 + 耦合区放大

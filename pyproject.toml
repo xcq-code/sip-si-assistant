@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sip-si-assistant"
+version = "1.4.0"
+description = "板级信号完整性检查与叠层规划助手：阻抗、差分、DDR、过孔、眼图、多板基线"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+authors = [{name = "xcq-code"}]
+dependencies = ["numpy>=1.24"]
+
+[project.optional-dependencies]
+scipy = ["scipy>=1.10"]
+plot = ["matplotlib>=3.7", "pillow>=10"]
+video = ["imageio-ffmpeg>=0.5", "pillow>=10"]
+
+[project.scripts]
+sip = "cli:main"
+
+[tool.setuptools]
+packages = ["sip"]
+py-modules = ["cli"]
