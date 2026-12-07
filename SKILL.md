@@ -1,11 +1,11 @@
 ---
 name: stackup-impedance-planner
-description: 叠层与阻抗规划。给一组目标阻抗（单端 50Ω、差分 90/100Ω），反推嘉立创标准叠层里的层序、介质组合与每层线宽，输出可直接下单的工艺参数与 ±10% 阻抗窗口。也可对已有工程做叠层校验：读出真实 Dk 与介质厚度，算出"现在这块板离目标阻抗差多少"。
+description: 叠层与阻抗规划。给一组目标阻抗（单端 50Ω、差分 90/100Ω），反推嘉立创标准叠层里的层序、介质组合与每层线宽，输出可直接下单的工艺参数与 ±10% 阻抗窗口。也可对已有工程做叠层校验：读出真实 Dk 与介质厚度，算出"现在这块板离目标阻抗差多少"；并能对整板做阻抗/颈缩/回流地孔/跨分割/串扰检查、差分阻抗奇偶模场解、DDR 等长与拓扑检查、过孔残桩谐振与链路预算。
 ---
 
 # 叠层与阻抗规划助手（sip）
 
-纯本地 Python（仅依赖 numpy），不需要联网、不需要 EDA 打开就能算；需要落到工程时再通过 `lceda-pro` CLI 读取真实叠层。
+纯本地 Python（numpy 必需，scipy 可选——有则走稀疏直接解，细网格快一个量级），不需要联网、不需要 EDA 打开就能算；需要落到工程时再通过 `lceda-pro` CLI 读取真实叠层。
 
 ## 什么时候用
 
@@ -61,6 +61,17 @@ python cli.py fanout --pads out/pads_rk3576.json --board out/p_rk3576.json [--pa
 
 # 13. 按目标阻抗改线宽并复核（给了 --session 才真写板）
 python cli.py fixw --json out/board4l_fixed.json --net OUT --z 50 --session <sid> --out out/after.json
+
+# 14. 差分阻抗：奇模 + 偶模两次场解，带网格收敛判定
+python cli.py diff --stackup JLC04161H-7628 --layer 2 --w 0.15 --gap 0.2 --protocol pcie3
+python cli.py diff --json out/p_rk3566.json --net EDP_TX_D0P --protocol pcie3
+
+# 15. DDR 等长与拓扑：byte lane 组内、DQS-DQ、CK-地址、点对点/菊花链/T 型
+python cli.py ddr --json out/p_rk3576.json [--tol-dq 2] [--tol-dqs 2] [--tol-ck 5] [--no-via]
+
+# 16. 过孔残桩 λ/4 谐振与反焊盘电容（按通孔最坏假设）
+python cli.py via --json out/p_rk3576.json --rate 6.4
+python cli.py via --stackup JLC04161H-7628 --stub 12 --rate 25    # what-if
 ```
 
 导出一整个工程（云端工程也能导）：`eda/export_project.js`，参数
@@ -71,8 +82,24 @@ python cli.py fixw --json out/board4l_fixed.json --net OUT --z 50 --session <sid
 这个值不能假设，0.65mm pitch 的球焊盘只有 0.24mm，用 0.8×pitch 估会大出一倍。
 
 **协议判据**：`sip/protocol.py` 收 12 个接口的阻抗容差/回损门限/插损预算/眼高下限。
-差分协议（pcie*/usb*/hdmi*/mipi/sata3）的阻抗项一律返回 `—`：本版本只测单端，Zdiff 需要耦合场解。
+差分协议（pcie*/usb*/hdmi*/mipi/sata3）的阻抗项：`link` 遇到 P/N 命名的网络会自动调 `diff` 解出 Zdiff 再判；
+网络本身不是差分对（如 `PCIE_RX_4G`）时返回 `—` 并写明"取不到差分阻抗"，不硬凑结论。
 判据是工程口径，不是规范原文，够判"要不要返工"，不够做认证。
+
+**差分阻抗**：`sip/diff.py` 对同一截面解两次——电壁（奇模，φ=0）与磁壁（偶模，∂φ/∂n=0），
+从电荷积分得 $Z_{0,odd}$、$Z_{0,even}$、$Z_{diff}=2Z_{0,odd}$、$Z_{comm}$。
+`diff --json ... --net <P端>` 会自动找对端、取同层最小线距（中心距扣除线宽）与中位线宽。
+取多级网格的中位数作结果、极差作不确定度；极差 > `--tol`（默认 1.5%）时明确标"未收敛"。
+细线 + 厚介质（0.127mm 线 / 0.1mm 介质 / 1oz 铜）下会有 ~1% 的网格奇偶摆动，这是离散解本身的性质，不是电荷提取错。
+
+**DDR 等长**：`sip/ddr.py` 先从 DQ 网络名提取总线前缀（如 `LPDDR5_`），只在该前缀下解析，
+避免 `GPIO2_A6` 被当成地址线 `A6`；再按 (rank, lane=n//8) 聚合 DQ/DQS/DM，报组内极差、DQS-DQ 差、
+CK 与地址/命令差，并把每条网络当图判拓扑（无分支且 total/diameter<1.35 为菊花链，否则 T 型）。
+默认判据 DQ 2mm / DQS 2mm / CK 5mm 是板级经验值，`--tol-*` 可改。长度 = 中心线 + 通孔纵向（按叠层总厚自动加，`--no-via` 关掉）。
+
+**过孔残桩**：`sip/via.py` 按叠层算铜层深度，残桩 = 该网络最外层连接层到板面的距离，$f_{res}=c/(4L\sqrt{\varepsilon_r})$ 与奈奎斯特比。
+导出数据没有过孔起止层，所以按"全部通孔"取最坏情况；反焊盘直径按 `孔径 + 2×间隙`（默认 0.25mm）估。
+单层网络上的过孔按盲孔/盘中孔跳过，不套通孔模型。
 
 **BGA 扇出**：`sip/fanout.py` 不比规则栅格，用最近邻 pitch + 凸包距离定环号，再用极坐标搜索给
 每个需要打孔的球找落点。输出"空板容量"（能放多少 dogbone 孔）与"已落孔数"（工程里真实的），
@@ -146,6 +173,7 @@ python cli.py fixw --json out/board4l_fixed.json --net OUT --z 50 --session <sid
 - 带状线 / 差分带状线：与 Cohn 解析解偏差 <0.1%
 - 微带：与 Hammerstad-Jensen 偏差 <1.5%（网格离散误差，refine=2 可再降）
 - 差分带状线对官方 101Ω 基准：偏差 0.1%
+- 差分阻抗（JLC04161H-7628 L2，w=0.15/gap=0.2）：105.1Ω，网格 3→5 级极差 0.4%
 - 偶模（磁壁）对 Cohn 偶模闭式：偏差 5~6%（解析解不计铜厚，属系统偏差）；k 在 refine 1→3 间只动 0.001
 - 单次求解 80~200ms（9k~10k 节点）
 
@@ -155,9 +183,11 @@ python cli.py fixw --json out/board4l_fixed.json --net OUT --z 50 --session <sid
    - **改层数的可落地路径**：在 `.epcb2` 末尾追加高 ticket 的 `LAYER`（layerId 15/16 为内层，use=true）与 `LAYER_PHYS`（zIndex 排：外层 1000、内介质 1001、内层 2000…、底层 9000），加载器按 ticket 后写覆盖先写。`eda/upgrade_4layer.py` 已封装，改完用 `getStackup()` 复核铜层数与介质厚度。
 2. **建铜区**：`pcb_PrimitivePour.create` 与 `pcb_PrimitiveFill.create` 都抛 `Not implemented`；要造铜区只能 `pcb_PrimitivePolyline.create(net, layer, poly, 0, false)` 之后 `.convertToFill()`。读回时多边形在 `complexPolygon.getSource()`，`discretize()` 是空实现。
 3. 模型是准静态 TEM，不含频散、损耗、过孔、表面粗糙度；1GHz 以上请换高频板材并改用全波工具。
-4. 差分只算奇模（Zdiff = 2×Z0_odd），不覆盖共模/模态转换。
+4. **差分只解奇模/偶模这一对正交模**：不给模态转换（Scd21）与共模噪声；Zdiff 是准静态值，不含频散。
 5. **串扰只算同层边缘耦合**：相邻层上下重叠（宽边耦合）没算；同层两侧铺铜对偶模的屏蔽也没算，密布地铜的区域真实值会低于报出值。NEXT 是 k/2 的一阶估计，>1GHz 或耦合长度接近半波长时不适用。
-6. 叠层库是嘉立创 4 层 1.6mm(17 套) / 4 层 1.0mm(3 套) / 6 层 1.6mm(4 套)，不含其他板厚与其它板厂；换板厂要换 Dk 表。
+6. **DDR 判据是经验值**（不是 JEDEC 原文），长度不含封装内走线与芯片到球的距离；要签核请按自己的时序预算改 `--tol-*`。
+7. **过孔残桩按通孔最坏情况**：盲埋孔的真实残桩更小；反焊盘直径没有数据，按 `孔径 + 2×间隙` 估；只算 λ/4，不含过孔阻抗不连续与谐振 Q。
+8. 叠层库是嘉立创 4 层 1.6mm(17 套) / 4 层 1.0mm(3 套) / 6 层 1.6mm(4 套)，不含其他板厚与其它板厂；换板厂要换 Dk 表。
 
 ## 典型串联流程
 

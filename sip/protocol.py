@@ -45,14 +45,24 @@ def get(key: str) -> Proto:
     return PROTOCOLS[k]
 
 
-def judge(p: Proto, m: dict, is_diff_net: bool = False) -> list[dict]:
-    """m 是 budget.analyze 的结果，返回逐项判定。"""
+def judge(p: Proto, m: dict, is_diff_net: bool = False, zdiff: dict | None = None) -> list[dict]:
+    """m 是 budget.analyze 的结果；zdiff 是 diff.solve 的结果（有就按差分判阻抗）。"""
     rows = []
 
     if p.mode == "diff":
-        rows.append({"item": "阻抗", "want": f"{p.z:.0f}Ω±{p.z_tol*100:.0f}%（差分）",
-                     "got": f"{m['z_mean']:.1f}Ω 单端", "ok": None,
-                     "why": "差分阻抗要耦合场解，本版本只测单端，这一项不给结论"})
+        lo, hi = p.z * (1 - p.z_tol), p.z * (1 + p.z_tol)
+        if zdiff:
+            z = zdiff["z_diff"]
+            ok = lo <= z <= hi
+            why = "" if ok else f"偏 {(z - p.z) / p.z * 100:+.0f}%"
+            if not zdiff.get("converged", True):
+                why = (why + "；" if why else "") + f"网格极差 {zdiff['delta_pct']:.1f}%，结果带不确定度"
+            rows.append({"item": "阻抗", "want": f"{lo:.0f}~{hi:.0f}Ω（差分）",
+                         "got": f"{z:.1f}Ω 差分", "ok": ok, "why": why})
+        else:
+            rows.append({"item": "阻抗", "want": f"{p.z:.0f}Ω±{p.z_tol*100:.0f}%（差分）",
+                         "got": f"{m['z_mean']:.1f}Ω 单端", "ok": None,
+                         "why": "这条网络不是差分对（或未给 -pair），取不到差分阻抗，这一项不给结论"})
     else:
         lo, hi = p.z * (1 - p.z_tol), p.z * (1 + p.z_tol)
         ok = lo <= m["z_mean"] <= hi

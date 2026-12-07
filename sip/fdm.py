@@ -12,7 +12,16 @@ import numpy as np
 
 from .core import C0, EPS0, Section
 
+try:                                    # 有 scipy 就直接解，没有就退回 CG
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.linalg import spsolve
+
+    _HAS_SCIPY = True
+except Exception:                       # noqa: BLE001
+    _HAS_SCIPY = False
+
 __all__ = ["solve_section", "solve_z0"]
+
 
 
 # ------------------------------------------------------------------ 网格
@@ -27,12 +36,17 @@ def _core_nodes(segments):
 
 
 def _expand(nodes, target, ratio=1.22):
-    """从 nodes[-1] 继续向正方向几何扩张，直到 >= target。"""
+    """从 nodes[-1] 继续向正方向几何扩张，并把最后一个节点精确落在 target。
+
+    最后一步如果按比例冲过头，外边界距离就会随网格密度变化，
+    收敛曲线会出现“偶数次 refine 偏低”的假振荡（0.15/0.20 那组见过 0.7%）。
+    """
     out = list(nodes)
     d = nodes[-1] - nodes[-2] if len(nodes) > 1 else max(target * 1e-3, 1e-4)
     while out[-1] < target:
         d *= ratio
         out.append(out[-1] + d)
+    out[-1] = target
     return np.array(out)
 
 
@@ -114,6 +128,58 @@ def _cg(coef, fixed, phi, tol=1e-9, maxit=20000):
     return phi, it
 
 
+def _direct(coef, fixed, phi):
+    """稀疏直接解（scipy）。固定节点消元后只剩自由节点，比 CG 稳得多。"""
+    aE, aW, aN, aS, aP = coef
+    ny, nx = aP.shape
+    free = ~fixed
+    nf = int(free.sum())
+    if nf == 0:
+        return phi, 0
+    uid = np.full((ny, nx), -1, dtype=np.int64)
+    uid[free] = np.arange(nf, dtype=np.int64)
+
+    rows, cols, vals = [], [], []
+    b = np.zeros(nf)
+
+    def link(py, px, qy, qx, c):
+        qfree = free[qy, qx]
+        p = uid[py, px]
+        # 自由-自由：进矩阵
+        rows.append(p[qfree])
+        cols.append(uid[qy[qfree], qx[qfree]])
+        vals.append(-c[qfree])
+        # 自由-固定：进右端
+        if (~qfree).any():
+            pfix = p[~qfree]
+            b[pfix] += c[~qfree] * phi[qy[~qfree], qx[~qfree]]
+
+    py, px = np.nonzero(free[:, :-1])
+    link(py, px, py, px + 1, aE[py, px])
+    py, px = np.nonzero(free[:, 1:])
+    link(py, px + 1, py, px, aW[py, px + 1])
+    py, px = np.nonzero(free[:-1, :])
+    link(py, px, py + 1, px, aN[py, px])
+    py, px = np.nonzero(free[1:, :])
+    link(py + 1, px, py, px, aS[py + 1, px])
+
+    rows.append(np.arange(nf))
+    cols.append(np.arange(nf))
+    vals.append(aP[free])
+    A = coo_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
+                   shape=(nf, nf)).tocsc()
+    x = spsolve(A, b)
+    out = phi.copy()
+    out[free] = x
+    return out, 0
+
+
+def _linear(coef, fixed, phi, use_direct=True):
+    if use_direct and _HAS_SCIPY and int((~fixed).sum()) > 4000:
+        return _direct(coef, fixed, phi)
+    return _cg(coef, fixed, phi)
+
+
 # ------------------------------------------------------------------ 几何
 def _er_at(y, layers, y0):
     """分层介质：y 处（相对 y0）的介电常数。"""
@@ -140,14 +206,19 @@ def _build(sec: Section, nw: int, ny_core: int):
 
     # x 网格：核心区细分，之后几何扩张
     if is_diff:
-        segs = [(sec.gap / 2.0, max(4, nw // 4)), (w, nw)]
+        # 线距和线宽用同一个目标单元尺寸，否则每次 refine 的网格拓扑都在变，
+        # 收敛曲线会上下跳（0.127mm 线宽 / 0.1mm 介质那组就是这么跳的）
+        ng = max(2, int(round((sec.gap / 2.0) / (w / nw))))
+        segs = [(sec.gap / 2.0, ng), (w, nw)]
     else:
         segs = [(half, nw // 2)]
     nodes_x = _expand(_core_nodes(segs), x_max)
 
     # y 网格
     n_h = max(8, ny_core)
-    n_t = max(2, ny_core // 6)
+    # 铜厚方向的网格跟着横向单元走：铜厚只有 1µm 时不该切 40 层，
+    # 否则单元长宽比能到 50:1，解会随 refine 抖
+    n_t = max(2, min(max(2, ny_core // 6), int(round(t / max(w / nw, 1e-6)))))
     if is_strip:
         n_a = max(8, int(ny_core * ha / max(hb, 1e-6)))
         nodes_y = _core_nodes([(hb, n_h), (t, n_t), (ha, n_a)])
@@ -230,12 +301,12 @@ def solve_section(sec: Section, nw: int | None = None, refine: int = 1, tol: flo
     t0 = time.perf_counter()
     nodes_x, nodes_y, er, fixed, phi, trace_mask = _build(sec, nw, ny_core)
     coef = _assemble(nodes_x, nodes_y, er)
-    phi, it1 = _cg(coef, fixed, phi.copy(), tol=tol)
+    phi, it1 = _linear(coef, fixed, phi.copy())
 
     # 空气填充对照
     er_air = np.where(trace_mask, 1.0, 1.0)
     coef_air = _assemble(nodes_x, nodes_y, er_air)
-    phi_air, it2 = _cg(coef_air, fixed, phi.copy(), tol=tol)
+    phi_air, it2 = _linear(coef_air, fixed, phi.copy())
 
     aE, aW, aN, aS, aP = coef
     q = float(_apply(aE, aW, aN, aS, aP, phi)[trace_mask].sum())

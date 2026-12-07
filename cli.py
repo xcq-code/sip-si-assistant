@@ -230,7 +230,18 @@ def cmd_link(a):
     if a.protocol:
         p = P.get(a.protocol)
         is_diff = core.diff_key(a.net) is not None
-        rows = P.judge(p, r, is_diff)
+        zd = None
+        if p.mode == "diff" and is_diff:
+            try:
+                from sip import diff as D
+                dr = D.from_board(b, a.net, levels=(3, 4, 5))
+                zd = dr.as_dict()
+                print(f"  差分  {zd['z_diff']:.1f}Ω 差分（奇模 {zd['z_odd']:.1f} / 偶模 "
+                      f"{zd['z_even']:.1f}）  网格极差 {zd['delta_pct']:.1f}%"
+                      f"  线距 {dr.gap*1000:.0f}µm")
+            except Exception as e:                  # noqa: BLE001
+                print(f"  差分  取不到（{e}）")
+        rows = P.judge(p, r, is_diff, zd)
         print()
         for x in rows:
             mark = "✓" if x["ok"] else ("—" if x["ok"] is None else "✗")
@@ -254,6 +265,129 @@ def cmd_link(a):
         with open(a.json_out, "w", encoding="utf-8") as f:
             json.dump(out, f, ensure_ascii=False, indent=2)
         print(f"\n  写出 {a.json_out}")
+    return 0
+
+
+def cmd_diff(a):
+    from sip import diff as D, protocol as P
+
+    levels = tuple(int(x) for x in str(a.levels).split(",") if x.strip())
+    if a.json:
+        from sip import board as bmod
+        b = bmod.load_board(a.json)
+        r = D.from_board(b, a.net, levels=levels, tol=a.tol)
+        head = (f"{r.pair[0]} / {r.pair[1]}   L{r.layer}   "
+                f"w={r.w*1000:.1f}µm  gap={r.gap*1000:.1f}µm")
+    else:
+        st = jlc.get(a.stackup)
+        idx = a.layer - 1
+        kind = a.kind or ("diff_microstrip" if st.is_outer(idx) else "diff_stripline")
+        r = D.solve(st, idx, kind, a.w, a.gap, levels=levels, tol=a.tol)
+        head = (f"{st.name}  L{a.layer}  {KIND_ZH.get(kind, kind)}   "
+                f"w={a.w*1000:.1f}µm  gap={a.gap*1000:.1f}µm")
+    print(head)
+    print(f"  Zdiff {r.z_diff:.1f}Ω    Zcomm {r.z_comm:.1f}Ω    "
+          f"Z0 奇 {r.z_odd:.1f} / 偶 {r.z_even:.1f}")
+    txt = " / ".join(f"{lv}:{z:.1f}" for lv, z in r.levels)
+    print(f"  εeff  奇 {r.eeff_odd:.3f} / 偶 {r.eeff_even:.3f}    "
+          f"网格 {txt} → 极差 {r.delta_pct:.1f}%"
+          + ("" if r.converged else "（>1.5%，结果按带不确定度看）"))
+    if a.protocol:
+        p = P.get(a.protocol)
+        lo, hi = p.z * (1 - p.z_tol), p.z * (1 + p.z_tol)
+        ok = lo <= r.z_diff <= hi
+        print(f"  判定  {p.name} {p.z:.0f}Ω±{p.z_tol*100:.0f}%："
+              + ("通过" if ok else f"不通过（{(r.z_diff-p.z)/p.z*100:+.0f}%）"))
+    if a.json_out:
+        with open(a.json_out, "w", encoding="utf-8") as f:
+            json.dump(r.as_dict(), f, ensure_ascii=False, indent=2)
+        print(f"  写出 {a.json_out}")
+    return 0
+
+
+def cmd_ddr(a):
+    from sip import board as bmod, ddr as D
+
+    b = bmod.load_board(a.json)
+    r = D.analyze(b, tol_dq=a.tol_dq, tol_dqs=a.tol_dqs, tol_ck=a.tol_ck,
+                  ps_per_mm=a.ps_mm, via_mm=(0.0 if a.no_via else None))
+    if not r["found"]:
+        print(r.get("note", "没有 DDR 网络"))
+        return 1
+
+    print(f"{r['nets']} 个 DDR 网络，{len(r['groups'])} 个 byte lane，"
+          f"过孔纵向按 {r['via_mm']:.2f}mm/孔计")
+    print(f"  {'lane':<5}{'rank':<5}{'DQ':<4}{'长度 mm':<16}{'极差 mm':<10}"
+          f"{'DQS-DQ':<9}{'判定'}")
+    for g in r["groups"]:
+        d2d = g.get("dqs_to_dq")
+        print(f"  {g['lane']:<5}{str(g['rank'] or '-'):<5}{g['n_dq']:<4}"
+              f"{g['min']:5.2f}~{g['max']:5.2f}   {g['spread']:5.2f} "
+              f"({g['skew_ps']:3.0f}ps)  "
+              f"{('%.2f' % d2d) if d2d is not None else '-':<8}"
+              f"{'通过' if g['ok'] else '不通过'}")
+    if r["ck"]:
+        c = r["ck"]
+        print(f"  CK 均值 {c['ck_mean']:.2f}mm，地址/命令 {c['addr_min']:.2f}~{c['addr_max']:.2f}mm，"
+              f"最大差 {c['delta']:.2f}mm（{c['skew_ps']:.0f}ps）"
+              + ("  通过" if c["ok"] else "  不通过"))
+    if r["topology_kinds"]:
+        print("  拓扑：" + "，".join(f"{k} {v} 条" for k, v in r["topology_kinds"].items()))
+
+    if r["findings"]:
+        print(f"\n  问题 {len(r['findings'])} 项：")
+        for i, f in enumerate(r["findings"], 1):
+            print(f"  {i}. [{f['sev']}] {f['type']}——{f['detail']}")
+            if f.get("fix"):
+                print(f"     改法：{f['fix']}")
+    else:
+        print("\n  没有超限项")
+    if a.json_out:
+        with open(a.json_out, "w", encoding="utf-8") as f:
+            json.dump(r, f, ensure_ascii=False, indent=2)
+        print(f"\n  写出 {a.json_out}")
+    return 0
+
+
+def cmd_via(a):
+    from sip import board as bmod, via as V
+
+    if a.stub is not None and a.stackup:
+        st = jlc.get(a.stackup)
+        er = st.gaps[0][0].er if st.gaps else 4.3
+        thick = V.total_mm(st)
+        nyq = a.rate / 2 if a.rate else 0.0
+        f = V.resonant_ghz(a.stub, er)
+        c = V.antipad_cap_pf(a.stub, a.drill, a.clear, er)
+        print(f"{st.name}  板厚 {thick:.2f}mm  εr {er:.1f}  残桩 {a.stub:.2f}mm（假设通孔）")
+        print(f"  λ/4 谐振 {f:.1f}GHz   反焊盘电容 {c:.3f}pF（孔径 {a.drill}mm + 间隙 {a.clear}mm）")
+        if nyq:
+            print(f"  奈奎斯特 {nyq:.1f}GHz → 谐振/奈奎斯特 {f/nyq:.1f}×"
+                  + ("  余量不足" if f < 3 * nyq else "  余量够"))
+        return 0
+
+    b = bmod.load_board(a.json)
+    r = V.analyze(b, rate_gbps=a.rate, clearance=a.clear, er=a.er,
+                  warn_ratio=a.warn, include_auto=a.all)
+    print(f"板厚 {r['total_mm']:.2f}mm  εr {r['er']:.1f}  "
+          f"{r['n_nets']} 个网络有过孔（{r['skipped']} 个单层网络按盲孔跳过）")
+    if r["nyquist_ghz"]:
+        print(f"  按 {r['rate_gbps']:g}Gb/s → 奈奎斯特 {r['nyquist_ghz']:g}GHz，"
+              f"残桩报警线 {a.warn * r['nyquist_ghz']:.1f}GHz")
+    print(f"  {'网络':<26}{'层':<4}{'孔':<4}{'残桩mm':<8}{'谐振GHz':<9}{'C pF':<7}")
+    for x in r["rows"][:a.top]:
+        print(f"  {x['net'][:25]:<26}{x['layers']:<4}{x['vias']:<4}"
+              f"{x['stub']:<8.2f}{x['f_ghz']:<9.1f}{x['c_pf']:<7.3f}")
+    if r["findings"]:
+        for f in r["findings"]:
+            print(f"\n  [{f['sev']}] {f['type']}——{f['detail']}")
+    else:
+        print("\n  没有残桩谐振风险（最坏假设下）")
+    print("\n  注：导出数据无起止层，按“全部通孔”取最坏情况；反焊盘直径按孔径+2×间隙估。")
+    if a.json_out:
+        with open(a.json_out, "w", encoding="utf-8") as f:
+            json.dump(r, f, ensure_ascii=False, indent=2)
+        print(f"  写出 {a.json_out}")
     return 0
 
 
@@ -467,6 +601,44 @@ def main(argv=None):
     q.add_argument("--protocol", default="", help="按协议判据：pcie2 / hdmi14 / usb3 / mipi / ddr4 …")
     q.add_argument("--max-rate", action="store_true", help="二分求眼高 0.75 对应的最高速率")
     q.set_defaults(func=cmd_link)
+
+    q = sub.add_parser("diff", help="差分阻抗：奇模+偶模两次场解，带网格收敛判定")
+    q.add_argument("--stackup", default=None, help="叠层名（给几何时用）")
+    q.add_argument("--layer", type=int, default=1, help="铜层号，从 1 起")
+    q.add_argument("--kind", choices=["diff_microstrip", "diff_stripline"], default=None)
+    q.add_argument("--w", type=float, default=0.0, help="线宽 mm")
+    q.add_argument("--gap", type=float, default=0.0, help="边到边线距 mm")
+    q.add_argument("--json", default="", help="export_geometry.js 导出的板几何 JSON")
+    q.add_argument("--net", default="", help="差分网络的 P 端或 N 端（自动找对、取线距）")
+    q.add_argument("--levels", default="3,4,5", help="网格级数，逗号分隔")
+    q.add_argument("--tol", type=float, default=0.015, help="收敛判据（相对极差），默认 1.5%%")
+    q.add_argument("--protocol", default="", help="按协议判阻抗，如 pcie3")
+    q.add_argument("--json-out", default="")
+    q.set_defaults(func=cmd_diff)
+
+    q = sub.add_parser("ddr", help="DDR 等长与拓扑：组内偏移/DQS/CK/多点负载")
+    q.add_argument("--json", required=True, help="export_geometry.js 导出的板几何 JSON")
+    q.add_argument("--tol-dq", type=float, default=2.0, help="DQ 组内极差上限 mm，默认 2.0")
+    q.add_argument("--tol-dqs", type=float, default=2.0, help="DQS 与 DQ 差上限 mm，默认 2.0")
+    q.add_argument("--tol-ck", type=float, default=5.0, help="CK 与地址差上限 mm，默认 5.0")
+    q.add_argument("--ps-mm", type=float, default=6.8, help="每 mm 时延 ps，默认 6.8（εeff≈4.2）")
+    q.add_argument("--no-via", action="store_true", help="不计过孔纵向长度")
+    q.add_argument("--json-out", default="")
+    q.set_defaults(func=cmd_ddr)
+
+    q = sub.add_parser("via", help="过孔残桩谐振与反焊盘电容（按通孔最坏假设）")
+    q.add_argument("--json", default="", help="export_geometry.js 导出的板几何 JSON")
+    q.add_argument("--stackup", default=None, help="只做 what-if：叠层名 + --stub")
+    q.add_argument("--stub", type=float, default=None, help="what-if 残桩长度 mm")
+    q.add_argument("--drill", type=float, default=0.30, help="过孔外径 mm，默认 0.30")
+    q.add_argument("--clear", type=float, default=0.25, help="反焊盘单边间隙 mm，默认 0.25")
+    q.add_argument("--er", type=float, default=None, help="介电常数，默认取叠层第一层")
+    q.add_argument("--rate", type=float, default=0.0, help="速率 Gb/s，给了才和奈奎斯特比")
+    q.add_argument("--warn", type=float, default=3.0, help="谐振低于 N×Nyquist 报警，默认 3")
+    q.add_argument("--top", type=int, default=8, help="列前 N 个最长残桩")
+    q.add_argument("--all", action="store_true", help="包含 $ 开头的自动网络")
+    q.add_argument("--json-out", default="")
+    q.set_defaults(func=cmd_via)
 
     q = sub.add_parser("fanout", help="BGA 扇出密度与试扇出")
     q.add_argument("--pads", required=True, help="export_pads.js 导出的引脚 JSON")
