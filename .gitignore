@@ -12,3 +12,4 @@ out/*.log
 out/*.html.tmp
 
 _*.py
+out/chk/

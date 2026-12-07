@@ -7,6 +7,13 @@
 > 这版工具里没有"器件"——它打交道的对象是叠层材料：铜箔、半固化片、芯板、防焊油墨。
 > 器件库就是嘉立创的 24 套标准叠构（4 层 1.6mm ×17、4 层 1.0mm ×3、6 层 1.6mm ×4）与它们的真实 Dk。
 
+## 演示视频
+
+1 分 39 秒 / 1280×720 / 带中文旁白。画面里的数字都是当场跑 CLI 得出的，不是画出来的。
+
+- 直接下载（GitHub Release）：https://github.com/xcq-code/sip-si-assistant/releases/download/v1.0/sip_demo.mp4
+- Release 页：https://github.com/xcq-code/sip-si-assistant/releases/tag/v1.0
+
 ## 为什么不是"又一个阻抗计算器"
 
 常见做法是把 IPC-2141 或 Hammerstad 公式抄一遍，输入 w/h/εr 出一个数。这个工具在四件事上做了实质推进：
