@@ -10,3 +10,5 @@ out/*.json
 !out/p_rk3566.json
 out/*.log
 out/*.html.tmp
+
+_*.py
