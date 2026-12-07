@@ -791,6 +791,8 @@ Claude Desktop（Windows：`%APPDATA%\Claude\claude_desktop_config.json`；macOS
 
 结果：**10 个模型里 9 个兼容**（唯一没通过的那家网关拒绝了 `tools` 参数，即不支持 function calling）。记录见 [`out/vendor_verify.md`](out/vendor_verify.md)，每家实际执行的命令都在里面。结论是朴素的一条：**能调工具的模型都能拿到同一组数**——这也是这个工具存在的意义，判断不该来自模型的记忆。
 
+<a id="能力边界写在明处"></a>
+
 ### 能力边界（写在明处）
 
 - **写回三条通道，能力不同**：过孔与线宽是"改图元 + 存盘"，已实测；叠层只能在文件层追加 `LAYER`/`LAYER_PHYS`（`setTheNumberOfCopperLayers()` 返回 `true` 但层数不生效，实测 2→4→仍 2），Dk 与介质厚度无写入口。所以"补缝合孔""改线宽"能自动做，"换叠层"要按参数表手工落地或在文件层做。
