@@ -156,7 +156,7 @@ Get-ChildItem tests\test_*.py | ForEach-Object {
 - Release 页：https://github.com/xcq-code/sip-si-assistant/releases/tag/v1.4
 - 视频简介已带参赛话题：`#嘉立创EDA AI生态热身赛`
 
-视频不是录屏配音的“功能清单”，按“真实输入 → 操作 → 结果 → 条件变化/异常”组织：
+视频不是录屏配音的“功能清单”，按“真实输入 → 操作 → 结果 → 条件变化/异常”组织。开头（0:00–0:20）先用“新手画完一块板，能点的检查只有 DRC”说明目标用户与要解决的问题，再进入 RK3566 真实板。
 
 | 视频段 | 展示内容 | 对应验收 |
 |---|---|---|
