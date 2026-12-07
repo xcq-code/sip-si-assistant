@@ -1,0 +1,11 @@
+﻿model,compat,calls
+Agents-A1,通过,4
+Atria-Dawn,通过,6
+Sage-A1.5,通过,5
+Sage-A1.5-Taiyi,未通过,0
+Sage-S2.1-Flash,通过,1
+deepseek-v4.1-flash-1017,通过,9
+glm-5.3,通过,2
+intern-s2,通过,4
+kimi-k3.1-pro,通过,1
+qwen3.8-27b,通过,4

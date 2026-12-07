@@ -1,12 +1,32 @@
-# 同一任务实测：谁真的会用这个工具
+# 同一任务实测：模型能不能真的驱动这个工具
 
 题目：RK3566 工程 `PCIE_RX_4G`，5 Gb/s，按 PCIe 2.x 判据合不合规。
-工具：只给 `sip_cli` 一个入口，模型自己拼命令行取数。
+只给一个 `sip_cli` 入口，模型自己拼命令行取数；判分只看**兼容性**——
+是否成功调到工具、是否引用了工具算出来的数（0.959 眼高 / 79.9Ω / −13.3dB / 0.48dB）。
 
-| 厂商/模型 | 调工具 | 拿到真数据 | 结论正确 | 引用数值 | 判定 | 耗时 |
-|---|---|---|---|---|---|---|
-| `deepseek-v4.1-flash-1017` | ✓ | ✓ | ✓ | ✓ | 通过 | 100.4s |
+| 模型 | 工具调用 | 取到真实数据 | 引用数值 | 兼容 | 用时 |
+|---|---|---|---|---|---|
+| `Agents-A1` | ✓ | ✓ | ✓ | **通过** | 24.9s |
+| `Atria-Dawn` | ✓ | ✓ | ✓ | **通过** | 41.8s |
+| `Sage-A1.5` | ✓ | ✓ | ✓ | **通过** | 18.6s |
+| `Sage-A1.5-Taiyi` | ✗ | ✗ | ✗ | 未通过 | 90.9s |
+| `Sage-S2.1-Flash` | ✓ | ✓ | ✓ | **通过** | 15.2s |
+| `deepseek-v4.1-flash-1017` | ✓ | ✓ | ✓ | **通过** | 89.0s |
+| `glm-5.3` | ✓ | ✓ | ✓ | **通过** | 62.9s |
+| `intern-s2` | ✓ | ✓ | ✓ | **通过** | 36.2s |
+| `kimi-k3.1-pro` | ✓ | ✓ | ✓ | **通过** | 31.6s |
+| `qwen3.8-27b` | ✓ | ✓ | ✓ | **通过** | 56.9s |
 
-通过 1/1。
+**兼容 9/10**。
 
-- `deepseek-v4.1-flash-1017` 实际执行的命令：`sip --help`；`sip link --json out/p_rk3566.json --net PCIE_RX_4G --protocol pcie2`；`sip check --json out/p_rk3566.json --net PCIE_RX_4G --protocol pcie2`
+模型实际执行的命令（截前三条）：
+
+- `Agents-A1`：`sip check --json out/p_rk3566.json --net PCIE_RX_4G --protocol pcie2`；`sip check --help`；`sip link --help`
+- `Atria-Dawn`：`sip find --json out/p_rk3566.json --net PCIE_RX_4G`；`sip lib --json out/p_rk3566.json`；`sip link --help`
+- `Sage-A1.5`：`sip check --json out/p_rk3566.json --net PCIE_RX_4G --protocol pcie2`；`sip check --help`；`sip link --help`
+- `Sage-S2.1-Flash`：`sip link --json out/p_rk3566.json --net PCIE_RX_4G --protocol pcie2`
+- `deepseek-v4.1-flash-1017`：`sip --help`；`sip link --json out/p_rk3566.json --net PCIE_RX_4G --protocol pcie2`；`sip check --json out/p_rk3566.json --net PCIE_RX_4G --protocol pcie2`
+- `glm-5.3`：`sip --help`；`sip link --json out/p_rk3566.json --net PCIE_RX_4G --protocol pcie2`
+- `intern-s2`：`sip check --json out/p_rk3566.json --net PCIE_RX_4G --protocol pcie2`；`sip check --help`；`sip link --help`
+- `kimi-k3.1-pro`：`sip link --json out/p_rk3566.json --net PCIE_RX_4G --protocol pcie2`
+- `qwen3.8-27b`：`sip board --json out/p_rk3566.json`；`sip find --json out/p_rk3566.json --net PCIE_RX_4G`；`sip link --json out/p_rk3566.json --net PCIE_RX_4G --protocol pcie2`

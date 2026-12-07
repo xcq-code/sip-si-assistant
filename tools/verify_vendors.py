@@ -78,8 +78,24 @@ def ask_model(base, key, model, max_rounds=6):
         try:
             r = post(base.rstrip("/") + "/chat/completions", key, body)
         except urllib.error.HTTPError as e:
-            log["err"] = f"HTTP {e.code}: {e.read().decode('utf-8', 'ignore')[:300]}"
-            break
+            detail = e.read().decode("utf-8", "ignore")
+            # 有些网关不认 tool_choice：去掉再试一次，仍然用 tools 里的函数
+            if "tool_choice" in detail:
+                body.pop("tool_choice", None)
+                try:
+                    r = post(base.rstrip("/") + "/chat/completions", key, body)
+                except Exception as e2:                            # noqa: BLE001
+                    # 连 tools 都不认：这家不支持 function calling，如实记下来
+                    body.pop("tools", None)
+                    try:
+                        r = post(base.rstrip("/") + "/chat/completions", key, body)
+                        log["err"] = "不支持 function calling（tools 参数被拒），只能纯文本作答"
+                    except Exception as e3:                        # noqa: BLE001
+                        log["err"] = f"HTTP {e3}: {str(e3)[:160]}"
+                        break
+            else:
+                log["err"] = f"HTTP {e.code}: {detail[:300]}"
+                break
         except Exception as e:                                    # noqa: BLE001
             log["err"] = str(e)[:300]
             break
