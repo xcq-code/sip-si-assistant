@@ -92,7 +92,7 @@ sip/ddr.py       DDR 等长与拓扑：byte lane 组内偏移、DQS-DQ、CK-地�
 sip/via.py       过孔残桩 λ/4 谐振与反焊盘电容（按通孔最坏假设）
 sip/fanout.py    BGA 扇出密度：最近邻 pitch + 凸包环号 + 极坐标试落孔
 sip/report.py    内联 SVG 的 HTML 报告
-cli.py           命令行入口（lib/solve/find/plan/sens/check/board/link/diff/ddr/via/fanout/fixw/fix）
+cli.py           命令行入口（lib/solve/find/plan/rules/sens/check/board/link/diff/ddr/via/fanout/fixw/fix）
 build_report.py  生成校验 + 规划报告
 tools/draw_split.py  跨分割检测结果的俯视图
 tools/draw_xtalk.py  最响的一对串扰：整板俯视 + 耦合区放大
@@ -583,6 +583,27 @@ OUT  当前 254.0µm → 60.0Ω  眼高 0.990
 ```
 
 注意最后一行不是回显建议值：是把工程重新导出、重新解一遍场、重新算出来的 50.6Ω。**建议 → 改板 → 复测**三步在同一条命令里闭环，这是它和"生成一份报告"的根本区别。
+
+## 规则表导出：把"算出来的线宽"变成能录进 EDA 的表
+
+设计定下来之后，最后一步是把阻抗目标录进 EDA 的规则管理器。`rules` 把一组目标直接导成 CSV——层号、类型、目标阻抗、线宽、线距、复核值，一行一条：
+
+```bash
+python cli.py rules --stackup JLC04161H-7628 --planes 2,3 \
+  --targets "L1:se:50,L1:diff:100@0.2,L4:se:50" --out out/rules_jlc4.csv
+```
+
+```
+  L1 单端微带   50Ω  w=363.3µm  复核 50.1Ω
+  L1 差分微带   100Ω  w=233.8µm  gap=200.0µm  复核 100.1Ω
+  L4 单端微带   50Ω  w=363.3µm  复核 50.1Ω
+
+layer,type,target_ohm,tol_pct,width_um,gap_um,z_check
+1,microstrip,50.0,10,363.3,,50.05
+1,diff_microstrip,100.0,10,233.8,200.0,100.12
+```
+
+`z_check` 是拿反解出来的线宽回场里验一遍的结果，不是把目标值抄回来。**它不是 EDA 原生格式**——不同 EDA 的规则导入格式不通用，所以这里给的是"人照着录"或"自己写脚本转"的中间表，比截图和口头交代可靠。
 
 ## 在模型 / Agent 里用
 

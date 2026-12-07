@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import subprocess
@@ -102,6 +103,34 @@ def cmd_plan(a):
         for r in c["rows"]:
             print(f"    L{r['layer']} {KIND_ZH[r['kind']]:<6} {r['z']:.0f}Ω  "
                   f"w={r['w']*1000:.0f}um" + (f"  s={r['gap']*1000:.0f}um" if r['gap'] else ""))
+    return 0
+
+
+def cmd_rules(a):
+    """把一组目标导出成规则表：层号 / 类型 / 目标阻抗 / 线宽 / 线距 / 复核值。"""
+    st = jlc.get(a.stackup)
+    planes = _planes(a.planes)
+    targets = parse_targets(a.targets, st, planes)
+    rows = []
+    for t in targets:
+        idx = t["layer"] - 1
+        gap = t["gap"]
+        w, r = engine.width_fdm(st, idx, t["kind"], t["z"], gap, planes, refine=a.refine)
+        rows.append({
+            "layer": t["layer"], "type": t["kind"], "target_ohm": t["z"],
+            "tol_pct": 10, "width_um": round(w * 1000, 1),
+            "gap_um": round(gap * 1000, 1) if gap else "",
+            "z_check": round(r["z0"], 2),
+        })
+        print(f"  L{t['layer']} {KIND_ZH[t['kind']]:<6} {t['z']:.0f}Ω  "
+              f"w={w*1000:.1f}µm" + (f"  gap={gap*1000:.1f}µm" if gap else "")
+              + f"  复核 {r['z0']:.1f}Ω")
+    if a.out:
+        with open(a.out, "w", newline="", encoding="utf-8") as f:
+            wr = csv.DictWriter(f, fieldnames=list(rows[0]))
+            wr.writeheader()
+            wr.writerows(rows)
+        print(f"  写出 {a.out}（{len(rows)} 条）")
     return 0
 
 
@@ -606,6 +635,16 @@ def main(argv=None):
                    help='如 "L1:se:50,L1:diff:90@0.15,L4:se:50"')
     q.add_argument("--top", type=int, default=5)
     q.set_defaults(func=cmd_plan)
+
+    q = sub.add_parser("rules", help="把目标阻抗导出成规则表（层号/类型/目标/线宽/线距）")
+    q.add_argument("--stackup", required=True)
+    q.add_argument("--planes", default="")
+    q.add_argument("--targets", required=True,
+                   help='如 "L1:se:50,L1:diff:90@0.15,L4:se:50"')
+    q.add_argument("--refine", type=int, default=1)
+    q.add_argument("--out", default="rules.csv")
+    q.set_defaults(func=cmd_rules)
+
 
     q = sub.add_parser("sens", help="敏感度分析")
     q.add_argument("--stackup", required=True)

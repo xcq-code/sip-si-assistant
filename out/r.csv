@@ -1,0 +1,2 @@
+layer,type,target_ohm,tol_pct,width_um,gap_um,z_check
+1,microstrip,50.0,10,363.3,,50.05

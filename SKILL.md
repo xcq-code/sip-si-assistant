@@ -79,6 +79,10 @@ python cli.py via --stackup JLC04161H-7628 --stub 12 --rate 25    # what-if
 
 # 17. 多板回归基线：同一组检查跑多块板，落 CSV，下次对比看退化
 python tools/baseline.py out/p_*.json --out out/baseline.csv [--compare out/baseline.csv]
+
+# 18. 把目标阻抗导成规则表（层号/类型/目标/线宽/线距/复核值）
+python cli.py rules --stackup JLC04161H-7628 --planes 2,3 \
+  --targets "L1:se:50,L1:diff:100@0.2,L4:se:50" --out out/rules.csv
 ```
 
 导出一整个工程（云端工程也能导）：`eda/export_project.js`，参数
@@ -165,6 +169,9 @@ CK 与地址/命令差，并把每条网络当图判拓扑（无分支且 total/
 - `--sweep` 附带线宽扫描：同一截面把整条线按不同线宽重画，看阻抗和眼高怎么变
 - `--max-rate` 二分求眼高 0.75 对应的最高速率，上限 12Gb/s（准静态模型的边界）
 - 三条校验：插损对解析式 `2αl` 偏差 <1%；PDA 对 4000 位时域仿真差 <0.02；理想 50Ω 线 S11 −44dB
+
+**规则表导出**：`cli.py rules` 用 `width_fdm` 逐层反解线宽（差分同时给 gap），复核后写 CSV
+（layer/type/target_ohm/tol_pct/width_um/gap_um/z_check）。不是 EDA 原生格式，是给规则管理器照着录的中间表。
 
 ## 输出怎么读
 
