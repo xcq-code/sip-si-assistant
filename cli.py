@@ -134,6 +134,78 @@ def cmd_rules(a):
     return 0
 
 
+def cmd_eye(a):
+    from sip import board as bmod, budget as BU, jitter as J, ibis as IB
+
+    b = bmod.load_board(a.json)
+    segs = BU.segments(b, a.net, refine=a.refine)
+    if not segs:
+        print(f"没有这个网络的走线：{a.net}")
+        return 1
+    fmax = max(8.0 * a.rate, 20.0)
+    h = None
+    info = None
+    if a.ibis:
+        info = IB.load(a.ibis, a.model or None)
+        h = lambda ff: IB.pole_filter(ff, info, z0=a.z0)
+
+    r = J.analyze(segs, a.rate, rj_ps=a.rj, ber=a.ber, fmax=fmax, h_extra=h)
+    ey = BU.analyze(b, a.net, a.rate, refine=a.refine, zref=a.z0, h_extra=h)
+
+    print(f"{a.net}  {a.rate:g} Gb/s  UI {r['ui_ps']:.1f}ps  PRBS7（{r['n_cross']} 个穿越点）")
+    print(f"  眼高 {ey['eye']:.3f}   眼宽@BER {a.ber:g}  {r['eye_width_ui']:.3f} UI")
+    print(f"  DJ {r['dj_pp_ps']:.1f}ps  RJ(rms) {r['rj_rms_ps']:.1f}ps  "
+          f"TJ {r['tj_ps']:.1f}ps（{r['tj_ui']:.3f} UI）")
+    if info:
+        print(f"  IBIS {info['model']}：tr={info['tr_s']*1e12:.0f}ps  "
+              f"C_comp={info['C_comp']*1e12:.2f}pF  "
+              f"L_pkg={info['L_pkg']*1e9:.2f}nH  R_pkg={info['R_pkg']:.2f}Ω")
+        print(f"  注：{info['note']}")
+    # 浴盆：挑几个 BER 看还剩多少眼宽
+    for target in (1e-6, 1e-9, a.ber):
+        w = None
+        for pt in r["bathtub"]:
+            if pt["log10_ber"] <= __import__("math").log10(target):
+                w = 2 * pt["offset_ui"]
+        if w is not None:
+            print(f"  BER {target:g} 时眼宽约 {w:.3f} UI")
+    if a.json_out:
+        with open(a.json_out, "w", encoding="utf-8") as fh:
+            json.dump({"jitter": {k: v for k, v in r.items() if not k.startswith("_")},
+                       "eye": {k: v for k, v in ey.items() if not k.startswith("_")},
+                       "ibis": info}, fh,
+                      ensure_ascii=False, indent=2, default=_json_default)
+        print(f"  写出 {a.json_out}")
+    if a.s2p:
+        _write_s2p(a.s2p, segs, fmax, a.z0)
+        print(f"  写出 {a.s2p}（Touchstone 2-port）")
+    return 0
+
+
+def _json_default(o):
+    if hasattr(o, "tolist"):
+        return o.tolist()
+    if isinstance(o, (complex,)):
+        return [o.real, o.imag]
+    return str(o)
+
+
+def _write_s2p(path, segs, fmax_ghz, z0):
+    from sip import budget as BU
+    import numpy as np
+
+    f = np.linspace(0.0, fmax_ghz * 1e9, 401)
+    s11, s21 = BU.s_params(segs, f, z0)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("! sip channel, single-ended 2-port, reciprocal\n")
+        fh.write(f"# HZ S RI R {z0:g}\n")
+        for fi, a11, a21 in zip(f, s11, s21):
+            fh.write(f"{fi:.6e} {a11.real:.6e} {a11.imag:.6e} "
+                     f"{a21.real:.6e} {a21.imag:.6e} "
+                     f"{a21.real:.6e} {a21.imag:.6e} "
+                     f"{a11.real:.6e} {a11.imag:.6e}\n")
+
+
 def cmd_sens(a):
     st = jlc.get(a.stackup)
     rows, base = engine.sensitivity(st, a.layer - 1, a.kind, a.w, a.gap,
@@ -645,6 +717,20 @@ def main(argv=None):
     q.add_argument("--out", default="rules.csv")
     q.set_defaults(func=cmd_rules)
 
+
+    q = sub.add_parser("eye", help="眼图与抖动分解：DJ(ISI)/RJ/TJ、浴盆曲线、Touchstone")
+    q.add_argument("--json", required=True)
+    q.add_argument("--net", required=True)
+    q.add_argument("--rate", type=float, required=True, help="速率 Gb/s")
+    q.add_argument("--rj", type=float, default=0.0, help="随机抖动 RMS ps，默认 0")
+    q.add_argument("--ber", type=float, default=1e-12, help="目标误码率，默认 1e-12")
+    q.add_argument("--ibis", default="", help=".ibs 文件（IBIS-lite）")
+    q.add_argument("--model", default="", help="IBIS 里的 Model 名")
+    q.add_argument("--z0", type=float, default=50.0)
+    q.add_argument("--refine", type=int, default=1)
+    q.add_argument("--s2p", default="", help="导出 Touchstone .s2p")
+    q.add_argument("--json-out", default="")
+    q.set_defaults(func=cmd_eye)
 
     q = sub.add_parser("sens", help="敏感度分析")
     q.add_argument("--stackup", required=True)

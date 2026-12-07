@@ -210,7 +210,8 @@ def eye(s: np.ndarray, dt: float, rate_gbps: float, xtalk_lin: float = 0.0,
 
 
 def analyze(board, net: str, rate_gbps: float, fmax: float = None,
-            refine: int = 1, xtalk_lin: float = 0.0, zref: float = 50.0) -> dict:
+            refine: int = 1, xtalk_lin: float = 0.0, zref: float = 50.0,
+            h_extra=None) -> dict:
     segs = segments(board, net, refine=refine)
     if not segs:
         return {"net": net, "error": "没有这个网络的走线"}
@@ -218,6 +219,8 @@ def analyze(board, net: str, rate_gbps: float, fmax: float = None,
     n = 2049
     f = np.linspace(0.0, fmax * 1e9, n)
     s11, s21 = s_params(segs, f, zref)
+    if h_extra is not None:
+        s21 = s21 * (h_extra(f) if callable(h_extra) else h_extra)
     s, dt = step_response(s21, fmax * 1e9)
     ey = eye(s, dt, rate_gbps, xtalk_lin)
     iq = int(round(0.5 * rate_gbps * 1e9 / (f[-1] / (n - 1))))

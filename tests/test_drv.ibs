@@ -1,0 +1,27 @@
+[IBIS Ver] 5.0
+[File Name] test_drv.ibs
+[File Rev] 1.0
+
+[Component] RK3576_U
+[Package]
+R_pkg 1.2 1.5 2.0
+L_pkg 1.5n 1.8n 2.2n
+C_pkg 0.3p 0.4p 0.5p
+
+[Model] LPDDR5_DQ
+Model_type Output
+C_comp 2.0p 2.5p 3.0p
+Vmeas 1.8
+
+[Ramp]
+dV/dt_r 1.6/0.25n
+dV/dt_f 1.4/0.25n
+
+[Model] PCIE_TX
+Model_type Output
+C_comp 1.0p 1.2p 1.5p
+Vmeas 0.9
+
+[Ramp]
+dV/dt_r 0.8/0.06n
+dV/dt_f 0.8/0.06n

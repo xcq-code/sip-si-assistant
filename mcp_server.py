@@ -16,7 +16,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 ALLOWED = {"lib", "solve", "find", "plan", "sens", "check", "board", "link",
-           "diff", "ddr", "via", "rules", "fanout", "fixw"}
+           "diff", "ddr", "via", "rules", "fanout", "fixw", "eye"}
 
 TOOL = {
     "name": "sip_cli",
@@ -29,6 +29,7 @@ TOOL = {
         "ddr DDR 等长与拓扑（--json + --tol-dq/--tol-dqs/--tol-ck）；"
         "via 过孔残桩谐振（--json --rate，或 --stackup --stub what-if）；"
         "rules 按目标阻抗导出规则表 CSV；"
+        "eye 眼图抖动分解（DJ/RJ/TJ/浴盆，可 --ibis 做 IBIS-lite 级联，--s2p 导出 Touchstone）；"
         "fanout BGA 扇出密度与试扇出；fixw 按目标阻抗改线宽（默认只给建议）。\n"
         "例：link --json out/p_rk3566.json --net PCIE_RX_4G --protocol pcie2"
     ),

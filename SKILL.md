@@ -83,6 +83,11 @@ python tools/baseline.py out/p_*.json --out out/baseline.csv [--compare out/base
 # 18. 把目标阻抗导成规则表（层号/类型/目标/线宽/线距/复核值）
 python cli.py rules --stackup JLC04161H-7628 --planes 2,3 \
   --targets "L1:se:50,L1:diff:100@0.2,L4:se:50" --out out/rules.csv
+
+# 19. 眼图抖动分解：DJ(ISI)/RJ/TJ、浴盆、IBIS-lite、Touchstone
+python cli.py eye --json out/p_rk3566.json --net EDP_TX_D0P --rate 5 \
+  --rj 2 --ber 1e-12 --ibis tests/test_drv.ibs --model PCIE_TX \
+  --s2p out/edp_d0p.s2p --json-out out/eye_edp.json
 ```
 
 导出一整个工程（云端工程也能导）：`eda/export_project.js`，参数
@@ -114,6 +119,13 @@ CK 与地址/命令差，并把每条网络当图判拓扑（无分支且 total/
 导出数据没有过孔起止层，所以按"全部通孔"取最坏情况；反焊盘直径按 `孔径 + 2×间隙`（默认 0.25mm）估。
 单层网络上的过孔按盲孔/盘中孔跳过，不套通孔模型。
 背钻建议 = 残桩 − `--target-stub`（默认 0.25mm），从残桩所在板面钻；这是几何下限，不含钻孔公差。
+
+**眼图抖动**：`sip/jitter.py` 用 PRBS7 卷积脉冲响应，逐码边界找 0.5 穿越；
+扣掉阶跃 50% 的群延迟后取峰峰值作 DJ（确定性抖动，来自 ISI），RJ 由 `--rj` 给高斯 RMS，
+按 `TJ = DJ + 2Q⁻¹(BER)·RJ` 合成；浴盆是 DJ 直方图与高斯尾的卷积。
+`--ibis` 读 `.ibs` 的 `Ramp`/`C_comp`/`[Package]` RLC，折成一阶极点串到 S21（不做 V-I 非线性）；
+`--s2p` 导出单端 2 端口 Touchstone。实测 EDP 5Gb/s、86mm、Z 86.7Ω：不加 IBIS 眼高 0.820 / DJ 2.0ps，
+加 PCIe TX 模型（tr 54ps / C 1.2pF / L 1.8nH）后 0.713 / 12.4ps / TJ 40.6ps。
 
 **BGA 扇出**：`sip/fanout.py` 不比规则栅格，用最近邻 pitch + 凸包距离定环号，再用极坐标搜索给
 每个需要打孔的球找落点。输出"空板容量"（能放多少 dogbone 孔）与"已落孔数"（工程里真实的），
@@ -205,6 +217,9 @@ CK 与地址/命令差，并把每条网络当图判拓扑（无分支且 total/
 6. **DDR 判据是经验值**（不是 JEDEC 原文），长度不含封装内走线与芯片到球的距离；要签核请按自己的时序预算改 `--tol-*`。
 7. **过孔残桩按通孔最坏情况**：盲埋孔的真实残桩更小；反焊盘直径没有数据，按 `孔径 + 2×间隙` 估；只算 λ/4，不含过孔阻抗不连续与谐振 Q。
 8. 叠层库是嘉立创 4 层 1.6mm(17 套) / 4 层 1.0mm(3 套) / 6 层 1.6mm(4 套)，不含其他板厚与其它板厂；换板厂要换 Dk 表。
+9. **眼图/抖动是一阶模型**：DJ 只含 PRBS7 一个周期的 ISI，RJ 是输入参数，不含 DCD/SJ/抖动传递函数；浴盆是近似，不能替代合规测试。
+10. **IBIS 只做线性化极点**：不跑 V-I 曲线/非线性/SSO，`R_pkg` 按分压、`L_pkg`/`C_comp` 各折一个极点；签核请用厂商模型跑 SPICE。
+11. **没有全波与模态转换**：二维准静态给不了 3D 辐射、过孔 S 参数、频散与 4 端口 SCD21；`--s2p` 是单端 2 端口。要这些得换 HFSS/Clarity。
 
 ## 典型串联流程
 

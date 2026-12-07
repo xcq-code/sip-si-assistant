@@ -90,9 +90,11 @@ sip/protocol.py  12 个接口的判据表（阻抗/回损/插损/眼高）+ 逐�
 sip/diff.py      差分阻抗：奇模/偶模两次场解 → Zdiff/Zcomm + 网格收敛判定
 sip/ddr.py       DDR 等长与拓扑：byte lane 组内偏移、DQS-DQ、CK-地址、多点负载
 sip/via.py       过孔残桩 λ/4 谐振与反焊盘电容（按通孔最坏假设）
+sip/jitter.py    眼图抖动：PRBS7 过信道 → DJ(ISI)、RJ/TJ、浴盆曲线
+sip/ibis.py      IBIS-lite：Ramp/C_comp/封装 RLC 折成一阶极点
 sip/fanout.py    BGA 扇出密度：最近邻 pitch + 凸包环号 + 极坐标试落孔
 sip/report.py    内联 SVG 的 HTML 报告
-cli.py           命令行入口（lib/solve/find/plan/rules/sens/check/board/link/diff/ddr/via/fanout/fixw/fix）
+cli.py           命令行入口（lib/solve/find/plan/rules/sens/check/board/link/diff/ddr/via/eye/fanout/fixw/fix）
 build_report.py  生成校验 + 规划报告
 tools/draw_split.py  跨分割检测结果的俯视图
 tools/draw_xtalk.py  最响的一对串扰：整板俯视 + 耦合区放大
@@ -101,6 +103,7 @@ tools/fix_stitch.py  闭环一条命令：算落点 → 打孔存盘 → 复导 
 tools/draw_link.py   链路预算三联图（眼图 / 眼高-阻抗 / S 参数）
 tools/scan_real.py   批量扫多块真实板，出对照表
 tools/baseline.py    多板回归基线：同一组检查跑多块板，落 CSV，下次对比看退化
+tools/make_eye_plot.py 抖动四联图（波形 / DJ 直方图 / 浴盆 / S21）
 tools/verify_vendors.py 同一道题实测多家模型：谁真的会调工具、结论对不对
 eda/*.js         lceda-pro CLI 桥接脚本（读叠层 / 导几何 / 导引脚 / 打孔 / 改线宽 / 造验证板）
 ```
@@ -605,6 +608,30 @@ layer,type,target_ohm,tol_pct,width_um,gap_um,z_check
 
 `z_check` 是拿反解出来的线宽回场里验一遍的结果，不是把目标值抄回来。**它不是 EDA 原生格式**——不同 EDA 的规则导入格式不通用，所以这里给的是"人照着录"或"自己写脚本转"的中间表，比截图和口头交代可靠。
 
+## 眼图与抖动：DJ 是算出来的，RJ 是给的
+
+`link` 只给一个最坏码型的眼高。真要回答"这条线在 1e-12 下还剩多少眼宽"，得把码型、抖动和接收端模型分开看。`eye` 做三件事：
+
+```bash
+python cli.py eye --json out/p_rk3566.json --net EDP_TX_D0P --rate 5 \
+  --rj 2 --ber 1e-12 --ibis tests/test_drv.ibs --model PCIE_TX \
+  --s2p out/edp_d0p.s2p --json-out out/eye_edp.json
+```
+
+```
+EDP_TX_D0P  5 Gb/s  UI 200.0ps  PRBS7（63 个穿越点）
+  眼高 0.713   眼宽@BER 1e-12  0.797 UI
+  DJ 12.4ps  RJ(rms) 2.0ps  TJ 40.6ps（0.203 UI）
+  IBIS PCIE_TX：tr=54ps  C_comp=1.20pF  L_pkg=1.80nH  R_pkg=1.50Ω
+```
+
+- **DJ 来自真实码型过信道**：PRBS7 卷积脉冲响应，逐边界找 0.5 穿越，扣掉群延迟后取峰峰值。它是 ISI 引起的，不是填一个经验数。
+- **RJ 是输入参数**，按 `TJ = DJ + 2·Q⁻¹(BER)·RJ` 合成；浴盆曲线是 DJ 直方图与高斯尾的卷积。
+- **IBIS-lite**：只读 `.ibs` 的 `Ramp`、`C_comp`、`[Package]` 的 R/L，折成一阶极点串到 S21 上。同一根 EDP 线，不加 IBIS 眼高 0.820 / DJ 2.0ps，加上 PCIe TX 模型后 0.713 / 12.4ps——差的就是驱动上升时间和接收端电容。
+- `--s2p` 导出单端 2 端口 Touchstone，可以拿去别的工具里看；`--json-out` 落 DJ 直方图与浴盆采样点。
+
+![眼图抖动四联图](out/eye_edp.png)
+
 ## 在模型 / Agent 里用
 
 工具生态赛道的"复用"，最后落在一件事上：别的 Agent 能不能直接调用它。所以除了 CLI，还给了 MCP：
@@ -630,6 +657,9 @@ layer,type,target_ohm,tol_pct,width_um,gap_um,z_check
 - **边沿速率是按网络名猜的**：`USB/HDMI/EDP/MIPI/SDIO/DDR` 记 250ps，`I2C/UART/GPIO/SWD` 记 5ns，其余 1ns，两条线取更快的那条。要精确值就 `--tr` 指定，或先把网络类分好。
 - **串扰只对几何上最强的 24 对做场解**：全板动辄四五百对平行线，逐对解场没有必要。先按 `耦合长度 × exp(−间距/0.18)` 排序取前 24 对，其余按几何淘汰。所以「超 −30dB 的对数」是这 24 对里的统计，不是全板普查。
 - **链路预算与差分求解都是准静态、单端的**：`link` 的 S 参数/眼高不含过孔、连接器、封装、频散与铜箔粗糙度，所以眼高偏乐观；`diff` 的 Zdiff 是同一截面解两次奇偶模，也不含频散。`>10Gb/s` 不要直接用眼高这个数拍板。
+- **眼图/抖动是一阶模型，不是统计眼图**：DJ 只含 ISI（PRBS7 一个周期），RJ 按用户输入的高斯 RMS 处理，不含 DCD、周期性抖动、SJ 与抖动传递函数；TJ 用 `DJ+2Q·RJ` 相加，浴盆是直方图卷积高斯尾的近似。它适合比较两个方案的相对优劣，不能替代带测量的合规报告。
+- **IBIS 只做了"线性化的一阶极点"**：读 `Ramp`/`C_comp`/`[Package]` RLC，不做 V-I 曲线、不跑非线性、不含 SSO/地弹/钳位；`R_pkg` 按串联分压处理，`L_pkg` 与 `C_comp` 各折一个极点。要签核请用厂商 IBIS 在 SPICE 里跑。
+- **没有全波，也没有模态转换**：现有场解是二维准静态 TEM，给不了 3D 辐射、过孔 S 参数、频散与差分对 4 端口的 SCD21；`--s2p` 是单端 2 端口，不是 4 端口混合模 S 参数。要这些得换 HFSS/Clarity 这类全波求解器——这是模型边界，不是缺一个函数。
 - **差分阻抗在"细线 + 厚介质"下有 ~1% 的网格摆动**：0.127mm 线 / 0.1mm 介质 / 1oz 铜这类极端宽厚比下，非均匀网格会让解随奇偶网格摆动。工具取中位数、报极差，超过 1.5% 明确标"未收敛，结果带不确定度"，不假装小数点后两位。
 - **DDR 判据是工程经验值**（DQ 2mm / DQS 2mm / CK 5mm），不是 JEDEC 原文；长度只算铜箔中心线 + 通孔纵向，不含封装内走线与芯片到球的距离。要签核请按自己的时序预算改 `--tol-*`。
 - **过孔残桩按"全部通孔"取最坏情况**：导出的过孔没有起止层，盲埋孔的真实残桩会小于报出的值；反焊盘直径也没有数据，按 `孔径 + 2×间隙` 估。只算 λ/4 谐振，不含过孔阻抗不连续与谐振 Q。背钻深度是几何下限（板厚−最深连接层−目标残桩），不含钻孔公差与产线 Stub 余量。
