@@ -18,6 +18,7 @@ INCLUDE = [
     "tests/test_protocol.py", "tests/test_fanout.py", "tests/test_diff.py",
     "tests/test_ddr.py", "tests/test_via.py", "tests/test_jitter.py", "tests/test_baseline.py",
     "tests/fixture.json", "tests/fixture_xt.json", "tests/test_drv.ibs",
+    "out/p_rk3566.json", "out/baseline.csv",
 ]
 missing = [f for f in INCLUDE if not (ROOT / f).exists()]
 assert not missing, missing
