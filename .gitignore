@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+.env.local
+.sid.txt
+*.zip
+
+# 大块导出几何：只留一块演示板，其余请自己用 eda/export_project.js 导
+out/*.json
+!out/p_rk3566.json
+out/*.log
+out/*.html.tmp

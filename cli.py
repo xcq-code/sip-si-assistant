@@ -1,0 +1,504 @@
+#!/usr/bin/env python3
+"""sip 命令行入口：叠层与阻抗规划助手。
+
+用法示例：
+  python cli.py lib --layers 4
+  python cli.py solve --stackup JLC04161H-7628 --layer 1 --kind microstrip --w 0.363 --planes 2,3
+  python cli.py find  --stackup JLC04161H-7628 --layer 1 --kind microstrip --z 50 --planes 2,3
+  python cli.py plan  --layers 4 --total 1.6 --planes 2,3 --targets "L1:se:50,L1:diff:90@0.15,L4:se:50,L4:diff:100@0.15"
+  python cli.py sens  --stackup JLC04161H-7628 --layer 1 --w 0.363 --planes 2,3
+  python cli.py eda   --stackup JLC04161H-7628 --planes 2,3 --out eda/write_plan.js
+  python cli.py report
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+
+from sip import engine, jlc
+
+KIND_ZH = {
+    "microstrip": "单端微带",
+    "stripline": "单端带状线",
+    "diff_microstrip": "差分微带",
+    "diff_stripline": "差分带状线",
+}
+
+
+def _planes(s):
+    if not s:
+        return None
+    return [int(x) for x in s.split(",") if x.strip()]
+
+
+def _auto_kind(st, layer, planes, base):
+    """根据该层上下是否有参考平面，决定微带还是带状线。"""
+    above, below, up, dn = st.refs(layer - 1, planes) if planes else (None, None, None, None)
+    has_above = bool(above) if planes else (layer - 1 > 0)
+    has_below = bool(below) if planes else (layer < st.n_layers)
+    if base == "se":
+        return "stripline" if (has_above and has_below) else "microstrip"
+    return "diff_stripline" if (has_above and has_below) else "diff_microstrip"
+
+
+def parse_targets(spec, st, planes):
+    out = []
+    for item in spec.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        lay, base, rest = item.split(":")
+        gap = 0.0
+        if "@" in rest:
+            rest, g = rest.split("@")
+            gap = float(g)
+        out.append({"layer": int(lay[1:]), "kind": _auto_kind(st, int(lay[1:]), planes, base),
+                    "z": float(rest), "gap": gap})
+    return out
+
+
+def cmd_lib(a):
+    for s in jlc.by_layers(a.layers, a.total):
+        print(jlc.describe(s))
+        print()
+
+
+def cmd_solve(a):
+    st = jlc.get(a.stackup)
+    r = engine.solve(st, a.layer - 1, a.kind, a.w, a.gap, refine=a.refine, planes=_planes(a.planes))
+    print(json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in r.items()},
+                     ensure_ascii=False, indent=2))
+
+
+def cmd_find(a):
+    st = jlc.get(a.stackup)
+    planes = _planes(a.planes)
+    w, r = engine.width_fdm(st, a.layer - 1, a.kind, a.z, a.gap, planes, refine=a.refine)
+    lo, hi = engine.window_fdm(st, a.layer - 1, a.kind, a.z, a.gap, planes,
+                               w0=w, z0=r["z0"], refine=a.refine)
+    print(json.dumps({
+        "stackup": st.name, "layer": a.layer, "kind": a.kind, "target": a.z,
+        "width_mm": round(w, 4), "width_um": round(w * 1000, 1),
+        "z_fdm": round(r["z0"], 2),
+        "window_um": [round(lo * 1000, 1) if lo else None, round(hi * 1000, 1) if hi else None],
+        "wall_ms": round(r["ms"], 1),
+    }, ensure_ascii=False, indent=2))
+
+
+def cmd_plan(a):
+    planes = _planes(a.planes)
+    probe = jlc.by_layers(a.layers, a.total)[0]
+    targets = parse_targets(a.targets, probe, planes)
+    cands = engine.plan(targets, layers=a.layers, total=a.total, planes=planes, top=a.top)
+    if not cands:
+        print("没有可行叠层：请放宽阻抗目标、线距或层数", file=sys.stderr)
+        return 2
+    for i, c in enumerate(cands):
+        st = c["stackup"]
+        print(f"[{i+1}] {st.name}  总厚 {st.total_calc():.3f}mm  罚分 {c['penalty']:.2f}")
+        for r in c["rows"]:
+            print(f"    L{r['layer']} {KIND_ZH[r['kind']]:<6} {r['z']:.0f}Ω  "
+                  f"w={r['w']*1000:.0f}um" + (f"  s={r['gap']*1000:.0f}um" if r['gap'] else ""))
+    return 0
+
+
+def cmd_sens(a):
+    st = jlc.get(a.stackup)
+    rows, base = engine.sensitivity(st, a.layer - 1, a.kind, a.w, a.gap,
+                                    planes=_planes(a.planes), refine=a.refine)
+    print(f"基准 Z0 = {base:.2f}Ω")
+    for r in rows:
+        print(f"  {r['param']:<12} -20% → {r['minus']:+.1f}%   +20% → {r['plus']:+.1f}%")
+
+
+def cmd_report(a):
+    import build_report
+    path = build_report.main()
+    print(path)
+
+
+def cmd_board(a):
+    from sip import board as bmod
+    b = bmod.load_board(a.json)
+    r = bmod.check_board(b, target_z=(a.z if a.z else None),
+                         stitch_radius=a.stitch, refine=a.refine,
+                         xtalk=not a.no_xtalk, tr_ps=a.tr)
+    nets = len({t["net"] for t in b["tracks"]})
+    print(f"PCB {b['pcb']}  走线 {len(b['tracks'])} 段 / 网络 {nets} / 过孔 {len(b['vias'])}")
+    print(f"叠层 {b['stackup'].n_layers} 层，计算总厚 {b['stackup'].total_calc():.3f}mm")
+    st = r["stats"]
+    print(f"阻抗 {st['min']:.1f}~{st['max']:.1f}Ω（{st['count']} 段，{st['cache']} 次场求解）")
+    if st.get("sig_count"):
+        print(f"其中信号线 {st['sig_min']:.1f}~{st['sig_max']:.1f}Ω（{st['sig_count']} 段，电源网络不计入）")
+    print(f"问题：{bmod.summarize(r)}")
+    xt = r.get("xtalk") or {}
+    if xt:
+        worst = xt.get("worst_db")
+        print(f"串扰：筛出 {xt['pairs']} 对平行线，{xt['solved']} 对做奇偶模场解，"
+              + (f"最响 {worst:.1f}dB（{xt['over']} 对超 -30dB）" if worst is not None else "无超 -30dB 的对"))
+    for f in r["findings"]:
+        print(f"  [{bmod.SEV[f['sev']]}] {f['type']}：{f['detail']}")
+        print(f"        {f['where']}")
+    return 0
+
+
+def cmd_check(a):
+    from sip import eda as eda_mod
+    data = eda_mod.load(a.json)
+    proj = eda_mod.to_stackup(data)
+    print(eda_mod.describe_project(proj))
+    r = eda_mod.check(proj, a.ref, a.layer, a.w, a.z)
+    print(json.dumps(r, ensure_ascii=False, indent=2, default=lambda x: round(float(x), 4)))
+
+
+def cmd_eda(a):
+    st = jlc.get(a.stackup)
+    planes = _planes(a.planes) or []
+    plan = {
+        "stackup": st.name,
+        "layers": st.n_layers,
+        "total_mm": round(st.total_calc(), 4),
+        "copper_mm": st.copper,
+        "gaps": [[{"t": round(d.t, 4), "er": d.er, "name": d.name} for d in g] for g in st.gaps],
+    }
+    js = f"""// 由 sip 生成：把叠层方案写入当前 PCB 工程
+// 说明：本版本 EDA 仅开放「铜层数」写入口（PCB_Layer.setTheNumberOfCopperLayers），
+// 介质厚度与 Dk 需在「设计 - 层管理器」按下方 stackup 参数手动填写。
+const PLAN = {json.dumps(plan, ensure_ascii=False, indent=2)};
+
+const pcbs = await eda.dmt_Pcb.getAllPcbsInfo();
+const pcb = pcbs[0];
+const tabId = await eda.dmt_EditorControl.openDocument(pcb.uuid);
+await eda.dmt_EditorControl.waitForDocumentReady(tabId, 120000).catch(() => false);
+await new Promise(r => eda.sys_Timer.setTimeoutTimer('sip', 600, r));
+
+const before = await eda.pcb_Layer.getStackup();
+const ok = await eda.pcb_Layer.setTheNumberOfCopperLayers(PLAN.layers);
+await new Promise(r => eda.sys_Timer.setTimeoutTimer('sip2', 1200, r));
+const after = await eda.pcb_Layer.getStackup();
+
+return {{
+  ok,
+  plan: {{ stackup: PLAN.stackup, layers: PLAN.layers, total_mm: PLAN.total_mm }},
+  before: {{ layers: before.layers.length, total: before.totalThickness, unit: before.unit }},
+  after: {{ layers: after.layers.length, total: after.totalThickness, unit: after.unit }},
+  layersAfter: after.layers.map(l => ({{ z: l.zIndex, name: l.layerName || l.name, type: l.type, t: l.thickness, er: l.er }})),
+}};
+"""
+    out = a.out or "eda/write_plan.js"
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(js)
+    print(f"written {out}  ({st.name}, {st.n_layers} layers)")
+
+
+def cmd_link(a):
+    from sip import board as bmod, budget as B, core, protocol as P
+
+    if a.protocol:
+        p = P.get(a.protocol)
+        a.rate, a.z0 = p.rate, p.z
+        print(f"按 {p.name} 判据：{p.rate:g} Gb/s，目标 {p.z:.0f}Ω±{p.z_tol*100:.0f}%，"
+              f"回损 {p.s11_max:.0f}dB，插损 {p.il_max:.1f}dB，眼高 {p.eye_min:.2f}")
+    elif a.rate <= 0:
+        print("要给 --rate 或 --protocol")
+        return 1
+
+    b = bmod.load_board(a.json)
+    segs = B.segments(b, a.net, refine=a.refine)
+    if not segs:
+        print(f"没有网络 {a.net} 的走线；先跑 board 看看有哪些网络")
+        return 1
+    r = B.analyze(b, a.net, a.rate, zref=a.z0, refine=a.refine, xtalk_lin=a.xtalk)
+    print(f"{a.net}  {a.rate:g} Gb/s  {r['len_mm']:.1f}mm  {r['n_seg']} 段  "
+          f"L{segs[0]['layer']}")
+    print(f"  阻抗  {r['z_mean']:.1f}Ω（{r['z_min']:.1f}~{r['z_max']:.1f}）"
+          f"    参考 {a.z0:g}Ω 系统：S11 最差 {r['s11_db']:.1f}dB，"
+          f"@{0.5*a.rate:g}GHz {r['s11_nyq_db']:.1f}dB")
+    print(f"  损耗  {r['il_nyq_db']:.2f}dB @ {0.5*a.rate:g}GHz")
+    print(f"  眼高  {r['eye']:.3f}（满幅 1.0）   眼宽 {r['eye_width_ui']:.2f} UI"
+          + (f"   （含串扰 {20*__import__('math').log10(a.xtalk):.1f}dB）" if a.xtalk > 0 else ""))
+    if a.max_rate:
+        mr = B.max_rate(b, a.net, refine=a.refine)
+        print(f"  上限  眼高 0.75 判据下最高 {mr:.1f} Gb/s")
+    verdict = ("余量充足" if r["eye"] >= 0.75 else
+               "勉强可用，建议收紧阻抗或缩短" if r["eye"] >= 0.5 else "眼已闭合，跑不了这个速率")
+    print(f"  判定  {verdict}")
+    if a.protocol:
+        p = P.get(a.protocol)
+        is_diff = core.diff_key(a.net) is not None
+        rows = P.judge(p, r, is_diff)
+        print()
+        for x in rows:
+            mark = "✓" if x["ok"] else ("—" if x["ok"] is None else "✗")
+            print(f"  {mark} {x['item']}  要求 {x['want']:<18} 实测 {x['got']:<14} {x['why']}")
+        bad = [x for x in rows if x["ok"] is False]
+        print(f"  结论：{'通过' if not bad else '不通过（' + '、'.join(x['item'] for x in bad) + '）'}")
+        for x in rows:
+            if x["ok"] is None:
+                print(f"       注：{x['why']}")
+
+    if a.sweep:
+        print("\n  线宽扫描（同一层、同一截面，整条线按新线宽重画）：")
+        rows = B.sweep_width(b, a.net, a.rate, zref=a.z0, refine=a.refine)
+        base = next((x for x in rows if abs(x["w_dev"]) < 1e-6), None)
+        for x in rows:
+            mark = " ←当前" if base is x else ""
+            print(f"    {x['w_um']:6.1f}µm ({x['w_dev']*100:+4.0f}%)  Z={x['z']:5.1f}Ω  "
+                  f"S11={x['s11_db']:6.1f}dB  eye={x['eye']:.3f}{mark}")
+    if a.json_out:
+        out = {k: v for k, v in r.items() if not k.startswith("_")}
+        with open(a.json_out, "w", encoding="utf-8") as f:
+            json.dump(out, f, ensure_ascii=False, indent=2)
+        print(f"\n  写出 {a.json_out}")
+    return 0
+
+
+def cmd_fanout(a):
+    from sip import fanout as F, board as bmod
+
+    d = F.load(a.pads)
+    b = bmod.load_board(a.board)
+    vias, tracks = F.board_geom(b)
+    top = [t for t in tracks if t["layer"] == 1]
+
+    parts = [p for p in d["bigParts"] if not a.part or p["designator"] == a.part]
+    if not parts:
+        print(f"没有这个位号：{a.part}")
+        return 1
+
+    rows_out = []
+    print(f"{'位号':<6}{'封装':<34}{'球数':>5}{'pitch':>8}{'尺寸mm':>13}"
+          f"{'密度/cm2':>9}{'环':>4}{'通道':>5}{'环1':>5}{'扇出':>8}")
+    for part in parts:
+        r = F.analyze(part, via_d=a.via, clear=a.clear)
+        if not r["ok"]:
+            print(f"{part['designator']:<6}{part['footprint'][:32]:<34}  —  {r['why']}")
+            continue
+        x0 = min(p["x"] for p in r["pts"])
+        x1 = max(p["x"] for p in r["pts"])
+        y0 = min(p["y"] for p in r["pts"])
+        y1 = max(p["y"] for p in r["pts"])
+        used = [v for v in vias if x0 <= v["x"] <= x1 and y0 <= v["y"] <= y1]
+        pl, fa = F.try_fanout(r, part, extra_vias=(), tracks=(), via_d=a.via, clear=a.clear)
+        rows_out.append({
+            "designator": part["designator"], "footprint": part["footprint"],
+            "balls": r["n"], "pitch_mm": round(r["pitch"], 3),
+            "w_mm": round(r["w"], 2), "h_mm": round(r["h"], 2),
+            "density_cm2": round(r["density"], 0), "pad_mm": round(r["pad_d"], 3),
+            "rings": r["rings"], "signals": r["signals"], "ring_sig": r["ring_sig"],
+            "perimeter_mm": round(r["perimeter"], 1), "channels": r["supply"],
+            "fanout_ok": len(pl), "fanout_try": len(pl) + len(fa),
+            "vias_used": len(used), "via_per_ball": round(len(used) / r["n"], 3),
+        })
+        print(f"{part['designator']:<6}{part['footprint'][:32]:<34}{r['n']:>5}"
+              f"{r['pitch']:>8.3f}{r['w']:>6.1f}x{r['h']:<6.1f}"
+              f"{r['density']:>9.0f}{r['rings']:>4}{r['supply']:>5}"
+              f"{r['demand1']:>5}{len(pl):>4}/{len(pl)+len(fa):<4}")
+
+    print("\n  解读：pitch 决定单层能过几条线；环1 是被外圈挡住、必须打孔或走盘中孔的那一圈；")
+    print("        扇出一列是空板假设下能塞下的 dogbone 孔数/尝试数。")
+    for o in rows_out:
+        print(f"  · {o['designator']}：{o['balls']} 球 / 器件里已落 {o['vias_used']} 个过孔"
+              f"（{o['via_per_ball']*100:.0f} 个每百球）")
+    for o in rows_out:
+        if o["fanout_try"] and o["fanout_ok"] < o["fanout_try"]:
+            print(f"  · {o['designator']}：{o['fanout_try']-o['fanout_ok']} 个球在 "
+                  f"{o['pitch_mm']}mm pitch 下 {a.via}mm 孔放不进去——这些球要么走盘中孔，"
+                  f"要么换 {a.via*0.7:.2f}mm 激光孔")
+
+    if a.json_out:
+        with open(a.json_out, "w", encoding="utf-8") as f:
+            json.dump(rows_out, f, ensure_ascii=False, indent=2)
+        print(f"\n  写出 {a.json_out}")
+    return 0
+
+
+def cmd_fixw(a):
+    from sip import budget as B, board as bmod
+
+    b = bmod.load_board(a.json)
+    rows = B.sweep_width(b, a.net, a.rate)
+    if not rows:
+        print(f"没有网络 {a.net} 的走线")
+        return 1
+    best = min(rows, key=lambda x: abs(x["z"] - a.z))
+    cur = next((x for x in rows if abs(x["w_dev"]) < 1e-6), rows[0])
+    print(f"{a.net}  当前 {cur['w_um']:.1f}µm → {cur['z']:.1f}Ω  "
+          f"眼高 {cur['eye']:.3f}")
+    print(f"  目标 {a.z:.0f}Ω：{best['w_um']:.1f}µm（{best['w_dev']*100:+.0f}%）→ "
+          f"{best['z']:.1f}Ω  眼高 {best['eye']:.3f}")
+    if abs(best["w_dev"]) < 1e-6:
+        print("  已经在线宽表里的当前值，不用改")
+        return 0
+    if a.dry or not a.session:
+        print(f"  未写板（{'--dry' if a.dry else '没给 --session'}）；"
+              f"要写的话加 --session <id>")
+        return 0
+
+    exe = os.environ.get("LCEDA_EXE",
+                         r"C:\Users\admin\AppData\Local\Programs\lceda-pro\lceda-pro.exe")
+    root = os.path.dirname(os.path.abspath(__file__))
+    w_mil = round(best["w_um"] / 25.4, 2)
+    args = json.dumps({"net": a.net, "width": w_mil})
+    cmd = [exe, "invoke", "--session", a.session,
+           "--code-file", os.path.join(root, "eda", "apply_width.js").replace("\\", "/"),
+           "--args", args, "--timeout", "120000"]
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
+    print("  写回：", (r.stdout or "").strip().splitlines()[-1][:200])
+    if not a.out:
+        return 0
+    a.out = os.path.abspath(a.out)
+    args2 = json.dumps({"out": a.out.replace("\\", "/")})
+    cmd = [exe, "invoke", "--session", a.session,
+           "--code-file", os.path.join(root, "eda", "export_geometry.js").replace("\\", "/"),
+           "--args", args2, "--timeout", "180000"]
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
+    print("  复导：", (r.stdout or "").strip().splitlines()[-1][:200])
+    b2 = bmod.load_board(a.out)
+    rows2 = B.sweep_width(b2, a.net, a.rate)
+    cur2 = next((x for x in rows2 if abs(x["w_dev"]) < 1e-6), rows2[0])
+    print(f"  复核：{cur2['w_um']:.1f}µm → {cur2['z']:.1f}Ω  眼高 {cur2['eye']:.3f}")
+    return 0
+
+
+def cmd_fix(a) -> int:
+    """把闭环交给 tools/fix_stitch.py：算落点 → 打孔存盘 → 复导 → 复检。"""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools"))
+    from fix_stitch import main as fix_main
+    argv = ["--json", a.json, "--project", a.project, "--out", a.out]
+    if a.session:
+        argv += ["--session", a.session]
+    if a.pcb:
+        argv += ["--pcb", a.pcb]
+    if a.dry:
+        argv += ["--dry"]
+    return fix_main(argv)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="sip", description="叠层与阻抗规划助手")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    q = sub.add_parser("lib", help="列出叠层库")
+    q.add_argument("--layers", type=int, default=4)
+    q.add_argument("--total", type=float, default=None)
+    q.set_defaults(func=cmd_lib)
+
+    q = sub.add_parser("solve", help="给定几何求阻抗")
+    q.add_argument("--stackup", required=True)
+    q.add_argument("--layer", type=int, required=True)
+    q.add_argument("--kind", default="microstrip",
+                   choices=list(KIND_ZH))
+    q.add_argument("--w", type=float, required=True)
+    q.add_argument("--gap", type=float, default=0.0)
+    q.add_argument("--planes", default="")
+    q.add_argument("--refine", type=int, default=1)
+    q.set_defaults(func=cmd_solve)
+
+    q = sub.add_parser("find", help="反解线宽与工艺窗口")
+    q.add_argument("--stackup", required=True)
+    q.add_argument("--layer", type=int, required=True)
+    q.add_argument("--kind", default="microstrip", choices=list(KIND_ZH))
+    q.add_argument("--z", type=float, required=True)
+    q.add_argument("--gap", type=float, default=0.0)
+    q.add_argument("--planes", default="")
+    q.add_argument("--refine", type=int, default=1)
+    q.set_defaults(func=cmd_find)
+
+    q = sub.add_parser("plan", help="按目标阻抗选叠层")
+    q.add_argument("--layers", type=int, default=4)
+    q.add_argument("--total", type=float, default=1.6)
+    q.add_argument("--planes", default="")
+    q.add_argument("--targets", required=True,
+                   help='如 "L1:se:50,L1:diff:90@0.15,L4:se:50"')
+    q.add_argument("--top", type=int, default=5)
+    q.set_defaults(func=cmd_plan)
+
+    q = sub.add_parser("sens", help="敏感度分析")
+    q.add_argument("--stackup", required=True)
+    q.add_argument("--layer", type=int, required=True)
+    q.add_argument("--kind", default="microstrip", choices=list(KIND_ZH))
+    q.add_argument("--w", type=float, required=True)
+    q.add_argument("--gap", type=float, default=0.0)
+    q.add_argument("--planes", default="")
+    q.add_argument("--refine", type=int, default=1)
+    q.set_defaults(func=cmd_sens)
+
+    q = sub.add_parser("report", help="生成 HTML 校验报告")
+    q.set_defaults(func=cmd_report)
+
+    q = sub.add_parser("eda", help="导出 EDA 写回脚本")
+    q.add_argument("--stackup", required=True)
+    q.add_argument("--planes", default="")
+    q.add_argument("--out", default="")
+    q.set_defaults(func=cmd_eda)
+
+    q = sub.add_parser("check", help="用工程真实叠层做阻抗校验")
+    q.add_argument("--json", required=True, help="getStackup() 导出的 JSON")
+    q.add_argument("--ref", default="JLC04161H-7628", help="对照的标准叠层")
+    q.add_argument("--layer", type=int, default=1)
+    q.add_argument("--w", type=float, default=0.30)
+    q.add_argument("--z", type=float, default=50.0)
+    q.set_defaults(func=cmd_check)
+
+    q = sub.add_parser("board", help="板级检查：阻抗/颈缩/回流地孔/差分失配/跨分割/串扰")
+    q.add_argument("--json", required=True, help="export_geometry.js 导出的 JSON")
+    q.add_argument("--z", type=float, default=0.0, help="目标阻抗（不填只做相对检查）")
+    q.add_argument("--stitch", type=float, default=5.0, help="回流地孔搜索半径 mm")
+    q.add_argument("--refine", type=int, default=1)
+    q.add_argument("--tr", type=float, default=1000.0, help="无法判断类型时的上升时间 ps")
+    q.add_argument("--no-xtalk", action="store_true", help="跳过串扰检查（最快）")
+    q.set_defaults(func=cmd_board)
+
+    q = sub.add_parser("link", help="链路预算：S11/插损/眼高（按目标速率）")
+    q.add_argument("--json", required=True, help="export_geometry.js 导出的 JSON")
+    q.add_argument("--net", required=True, help="网络名，如 PCIE_RX_4G")
+    q.add_argument("--rate", type=float, default=0.0,
+                   help="速率 Gb/s（PCIe2=5, HDMI1.4=3.4, USB2=0.48）；给了 --protocol 可省")
+    q.add_argument("--z0", type=float, default=50.0, help="系统阻抗 Ω，默认 50")
+    q.add_argument("--xtalk", type=float, default=0.0, help="串扰幅度（线性，10^(dB/20)）")
+    q.add_argument("--refine", type=int, default=1)
+    q.add_argument("--sweep", action="store_true", help="附带线宽扫描")
+    q.add_argument("--json-out", default="")
+    q.add_argument("--protocol", default="", help="按协议判据：pcie2 / hdmi14 / usb3 / mipi / ddr4 …")
+    q.add_argument("--max-rate", action="store_true", help="二分求眼高 0.75 对应的最高速率")
+    q.set_defaults(func=cmd_link)
+
+    q = sub.add_parser("fanout", help="BGA 扇出密度与试扇出")
+    q.add_argument("--pads", required=True, help="export_pads.js 导出的引脚 JSON")
+    q.add_argument("--board", required=True, help="同板的 export_geometry.js JSON（查已用过的过孔）")
+    q.add_argument("--part", default="", help="只分析某个位号，默认全部面阵列封装")
+    q.add_argument("--via", type=float, default=0.30, help="拟用过孔外径 mm，默认 0.30")
+    q.add_argument("--clear", type=float, default=0.10, help="孔到焊盘/走线的最小间隙 mm")
+    q.add_argument("--json-out", default="")
+    q.set_defaults(func=cmd_fanout)
+
+    q = sub.add_parser("fixw", help="闭环：按目标阻抗改线宽并存盘，再复导复核")
+    q.add_argument("--json", required=True, help="export_geometry.js 导出的 JSON")
+    q.add_argument("--net", required=True)
+    q.add_argument("--z", type=float, default=50.0, help="目标单端阻抗 Ω")
+    q.add_argument("--rate", type=float, default=0.5, help="算眼高用的速率 Gb/s")
+    q.add_argument("--session", default=None, help="lceda-pro 会话 ID；给了才真写板")
+    q.add_argument("--out", default="", help="写回后重新导出的几何路径")
+    q.add_argument("--dry", action="store_true", help="只给建议，不写板")
+    q.set_defaults(func=cmd_fixw)
+
+    q = sub.add_parser("fix", help="闭环：自动补缝合地孔并存盘，再复检")
+    q.add_argument("--json", required=True, help="export_geometry.js 导出的 JSON")
+    q.add_argument("--project", required=True, help=".eprj3 工程路径")
+    q.add_argument("--out", required=True, help="修复后几何的落盘路径")
+    q.add_argument("--session", default=None, help="复用已有 CLI 会话；不填则自己开一个")
+    q.add_argument("--pcb", default=None, help="PCB 名，默认第一块")
+    q.add_argument("--dry", action="store_true", help="只算落点，不写板")
+    q.set_defaults(func=cmd_fix)
+
+    a = p.parse_args(argv)
+    return a.func(a) or 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
