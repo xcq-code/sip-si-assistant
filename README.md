@@ -44,9 +44,13 @@
 | 5 | 高速协议判据 | 12 个接口的容差/回损/插损/眼高门限，逐项判定 | `sip link --protocol pcie2`；`tests/test_protocol.py` | 达成 |
 | 6 | BGA 扇出密度与试扇出 | 最近邻 pitch + 凸包环号 + 极坐标落点 | `sip/fanout.py`；`tests/test_fanout.py`；RK3576 158/167、eMMC 3/8 | 达成 |
 | 7 | 规则写回工程 | 补缝合孔、改线宽、文件层追加叠层 | `sip fixw`、`tools/fix_stitch.py`；8→16 孔、12→14mil 后 50.6Ω | 达成（叠层写回受 API 限制） |
-| 8 | 差分 / DDR / 背钻（扩展） | 奇偶模两次场解、byte lane 等长、λ/4 残桩与背钻深度 | `sip diff/ddr/via`；`tests/test_diff.py`、`test_ddr.py`、`test_via.py` | 达成 |
-| 9 | 眼图 / IBIS（扩展） | PRBS7 过信道、DJ/RJ/TJ、浴盆、IBIS-lite 一阶极点 | 案例 3；`sip eye`；`tests/test_jitter.py` | 达成（一阶模型，有边界） |
-| 10 | 多板回归（扩展） | 8 板基线，眼宽/TJ 纳入退化对比 | `tools/baseline.py`；`out/baseline.csv`；退化 demo | 达成 |
+| 8 | 差分阻抗奇偶模（扩展） | 同一截面解电壁/磁壁两次场，给 Zdiff/Zcomm，可反解线宽线距 | `sip diff`；`tests/test_diff.py` | 达成 |
+| 9 | DDR 等长与拓扑（扩展） | byte lane 聚合、DQ/DQS/CK 偏移、拓扑识别、蛇形补偿 | `sip ddr`；`tests/test_ddr.py` | 达成 |
+| 10 | 过孔残桩与背钻（扩展） | λ/4 谐振、反焊盘电容、按目标反推背钻深度 | `sip via`；`tests/test_via.py` | 达成 |
+| 11 | 眼图 / IBIS（扩展） | PRBS7 过信道、DJ/RJ/TJ、浴盆、IBIS-lite 一阶极点 | 案例 3；`sip eye`；`tests/test_jitter.py` | 达成（一阶模型，有边界） |
+| 12 | 多板回归（扩展） | 8 板基线，眼宽/TJ 纳入退化对比 | `tools/baseline.py`；`out/baseline.csv`；退化 demo | 达成 |
+
+> 共 12 项：原始立项 7 项（1–7）+ 后续扩展 5 项（8–12）。完整证据、命令与限制见 `验收表.md`。评分权重与门槛以官方评审前公布的口径为准，此处只做自评。
 
 **没有纳入本版、也不冒充的能力**：全波 3D / 模态转换、过孔 S 参数、频散与铜箔粗糙度、自动 BGA 打孔、替代 DRC。详见文末[能力边界](#能力边界写在明处)。
 
@@ -152,9 +156,12 @@ Get-ChildItem tests\test_*.py | ForEach-Object {
 
 ## 演示视频
 
-- 完整版（2 分 53 秒，GitHub Release v1.4）：https://github.com/xcq-code/sip-si-assistant/releases/download/v1.4/sip_demo.mp4
+- 完整版：Release 资产 `sip_demo.mp4`，2 分 52.75 秒 / 1280×720 / 24fps / H.264+AAC / 4,145,918 字节  
+  https://github.com/xcq-code/sip-si-assistant/releases/download/v1.4/sip_demo.mp4
 - Release 页：https://github.com/xcq-code/sip-si-assistant/releases/tag/v1.4
 - 视频简介已带参赛话题：`#嘉立创EDA AI生态热身赛`
+
+> 仓库里另有 `out/sip_demo.mp4`（2,284,636 字节 / 1 分 39 秒），是 v1.0 正片的轻量副本，**不是**完整版；两者文件名相同、内容不同，按文件大小区分。完整版以 Release 资产为准。
 
 视频不是录屏配音的“功能清单”，按“真实输入 → 操作 → 结果 → 条件变化/异常”组织。开头（0:00–0:20）先用“新手画完一块板，能点的检查只有 DRC”说明目标用户与要解决的问题，再进入 RK3566 真实板。
 
@@ -170,7 +177,7 @@ Get-ChildItem tests\test_*.py | ForEach-Object {
 - 差分网络没给 `-pair` 时，PCIe 的差分阻抗项显示 `—` 并写原因，不编一个数；
 - MCP 通道禁用 `fixw`，改板必须在本地 CLI 显式执行。
 
-**完成情况与限制**：10 项目标都有可核验证据（写回类需 `lceda-pro` 会话）；一阶模型/写回 API/网格收敛等边界见[能力边界](#能力边界写在明处)；复现命令见上。
+**完成情况与限制**：12 项目标（7 核心 + 5 扩展）都有可核验证据（写回类需 `lceda-pro` 会话）；一阶模型/写回 API/网格收敛等边界见[能力边界](#能力边界写在明处)；复现命令见上。
 
 ## 模型兼容性
 
@@ -192,7 +199,7 @@ Get-ChildItem tests\test_*.py | ForEach-Object {
 
 ## 开发记录
 
-仓库保留了从骨架到 v1.4 的 **19 个按功能拆分的连续提交**（12-07 按阶段推送；本地开发从 12-05 开始，文件时间线与逐条说明见 [`开发记录.md`](开发记录.md)），提交顺序与实现顺序一致；每个阶段都有可运行的代码或文档，不是最后一次性上传一个成品。
+仓库共 **27 个按功能拆分的提交**：12-07 建立公开仓库后，按“一个提交对应一个可运行能力”的粒度逐条提交（骨架、场解、板级检查、协议、写回、差分/DDR/背钻、眼图、基线、CI、文档），提交顺序与实现顺序一致；12-08 起接收评审口径反馈，改动都走 Pull Request，不再直接压到 main。
 
 | 阶段 | 代表提交 | 内容 |
 |---|---|---|
@@ -202,8 +209,9 @@ Get-ChildItem tests\test_*.py | ForEach-Object {
 | 从查到改 | `b9c7b04` | 差分反解、DDR 蛇形、背钻、多板基线 |
 | 规则与眼图 | `40b562f` / `cd7f12a` | 规则表、MCP 开放、抖动分解、IBIS-lite |
 | v1.4 收尾 | `d7fad0c` / `f32a8aa` | 基线眼宽/TJ、CI、pip 入口、README 首屏 |
+| 提交后修订 | PR #1 | 按评审口径改文档：口径统一、视频对得上文件、删除自证式表述 |
 
-完整时间线（含本地开发时间与 GitHub 推送时间）见 [`开发记录.md`](开发记录.md)。CI 运行记录：<https://github.com/xcq-code/sip-si-assistant/actions/workflows/test.yml>。
+逐条提交清单（含时间与内容）见 [`开发记录.md`](开发记录.md)。CI 运行记录：<https://github.com/xcq-code/sip-si-assistant/actions/workflows/test.yml>。
 
 ## 仓库结构
 
