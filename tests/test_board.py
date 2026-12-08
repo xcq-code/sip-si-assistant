@@ -66,4 +66,6 @@ for f in r["findings"]:
 expect = {"线宽突变", "差分对内失配", "换层无回流地孔"}
 missing = expect - set(kinds)
 print("缺失：", missing if missing else "无")
+if not missing:
+    print("ok board       三类问题全部检出、无缺失")
 sys.exit(0 if not missing else 1)

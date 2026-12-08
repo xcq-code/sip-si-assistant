@@ -70,7 +70,7 @@ def main() -> int:
     if missing_expect:
         print("失败：", "；".join(missing_expect))
         return 1
-    print("通过")
+    print("ok plane       跨分割只报 SIG_A、参考面缺失检出")
     return 0
 
 

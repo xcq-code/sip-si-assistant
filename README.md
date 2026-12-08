@@ -85,7 +85,7 @@ pip install -e .
 pip install numpy scipy
 ```
 
-安装后 `sip --help` 应能看到 `lib/solve/find/plan/board/link/diff/ddr/via/eye/fanout` 等子命令。
+安装后 `sip --help` 应能看到 `lib/solve/find/plan/rules/eye/conv/sens/board/link/diff/ddr/via/fanout/fixw` 等子命令。
 
 ### 3. 三个可运行案例
 
@@ -154,7 +154,7 @@ Get-ChildItem tests\test_*.py | ForEach-Object {
 }
 ```
 
-预期：14 个测试脚本、52 项用例全部输出 `ok ...`，退出码 0。CI 也在 GitHub Actions 的 Python 3.11 / 3.12 上跑同一组用例。
+预期：14 个测试脚本、57 项校验全部输出 `ok ...`，退出码 0（每项校验一行 ok，含 test_board/test_plane 的整板校验收尾行）。CI 也在 GitHub Actions 的 Python 3.11 / 3.12 上跑同一组用例。
 
 ## 本版新增（v1.5）：把精度自证一遍
 
@@ -163,7 +163,7 @@ v1.5 没有加新命令族，只做三件能被当场复算的事：
 1. **网格够不够细，由工具自己说**：`sip conv` 对同一截面逐级加密（1..6 级），打印每级的节点数、Z、与上一级的偏差、耗时，再用“最细三级中位数 + 极差”给结论；收敛就给推荐级数，未收敛就明说。
 
 ```bash
-sip conv --layers 4 --total 1.6 --line 2 --w 200 --t 15 --hb 1.065 --ha 0.2104 --levels 1,2,3,4,5,6
+sip conv --stackup JLC04161H-7628 --layer 2 --kind stripline --w 0.2 --planes 1,3 --levels 1,2,3,4,5,6
 ```
 
 实测：59.60 / 58.95 / 58.69 / 58.29 / 58.47 / 58.22Ω，最细三级极差 0.42%（1 处回弹）→ 已收敛，推荐 `--refine 4`（71,027 节点，1.8s，与 auto 一致）。
@@ -172,9 +172,11 @@ sip conv --layers 4 --total 1.6 --line 2 --w 200 --t 15 --hb 1.065 --ha 0.2104 -
 
 3. **偏移带状线的解析式不再“不适用”**：两侧介质不对称时，用两条对称带状线电容并联的闭式解（`Z = 2*Z1*Z2/(Z1+Z2)`），两侧等厚时严格退化为对称公式。36 个真实非对称截面复核：旧口径最大偏差 43.0%，新口径 5.3%。另外加了截面 sqlite 缓存（`SIP_NO_CACHE=1` 可关），同一截面重复解不再重算：RK3566 全板 3.9s→2.7s（冷→热）。
 
+4. **修掉缓存引入的一处奇偶模污染**：v1.5 初版缓存键漏了对称面 `wall`，偶模会命中奇模的缓存结果，使 `Zeven≡2×Zodd`、耦合系数恒 1/3、全板串扰被压到 −15.6dB。已把 `wall` 纳入缓存键并把模型版本升到 `fdm-v4`（旧条目整体失效），补回归测试 `test_cache_key_separates_wall`。修复后 RK3566 串扰回到 **−17.8dB**（k=25.8%），与 v1.4 及本文其余各处一致；`tests/test_cache.py` 现在同时校验“缓存开/关结果一致”。
+
 ## 演示视频
 
-- 完整版：Release 资产 `sip_demo.mp4`，4 分 00.22 秒 / 1280×720 / 24fps / H.264+AAC / 5,620,384 字节  
+- 完整版：Release 资产 `sip_demo.mp4`，3 分 59.54 秒 / 1280×720 / 24fps / H.264+AAC / 5,612,324 字节  
   https://github.com/xcq-code/sip-si-assistant/releases/download/v1.4/sip_demo.mp4
 - Release 页：https://github.com/xcq-code/sip-si-assistant/releases/tag/v1.4
 - 视频简介已带参赛话题：`#嘉立创EDA AI生态热身赛`
@@ -187,7 +189,7 @@ sip conv --layers 4 --total 1.6 --line 2 --w 200 --t 15 --hb 1.065 --ha 0.2104 -
 |---|---|---|
 | 0:00–1:39 | v1.0 正片：DRC 管不到的问题、8 块真实板、串扰、补缝合孔、链路预算、协议判定、BGA、写回、多模型 | 目标 4/5/6/7 |
 | 1:39–2:53 | v1.4 增量：差分反解、DDR 蛇形、过孔背钻、眼图/IBIS、多板基线退化 | 目标 8/9/10 |
-| 2:53–4:00 | v1.5 增量：网格够不够细（`conv` 逐级收敛）、偏移带状线闭式解改正、auto 定级与截面缓存提速；片尾给出当日统计 | 目标 3/11/12 的精度证据 |
+| 2:53–3:59 | v1.5 增量：网格够不够细（`conv` 逐级收敛）、偏移带状线闭式解改正、auto 定级与截面缓存提速；片尾给出当日统计 | 目标 3/11/12 的精度证据 |
 
 **条件变化与异常处理**（视频里实际跑到的）：
 
@@ -218,7 +220,7 @@ sip conv --layers 4 --total 1.6 --line 2 --w 200 --t 15 --hb 1.065 --ha 0.2104 -
 
 ## 开发记录
 
-仓库共 **27 个按功能拆分的提交**：12-07 建立公开仓库后，按“一个提交对应一个可运行能力”的粒度逐条提交（骨架、场解、板级检查、协议、写回、差分/DDR/背钻、眼图、基线、CI、文档），提交顺序与实现顺序一致；12-08 起接收评审口径反馈与后续改进，改动都走 Pull Request，不再直接压到 main。
+12-07 建立公开仓库当天，按“一个提交对应一个可运行能力”的粒度逐条提交 **27 个**（骨架、场解、板级检查、协议、写回、差分/DDR/背钻、眼图、基线、CI、文档），提交顺序与实现顺序一致；12-08 起的评审口径反馈与 v1.5 精度改进全部走 Pull Request（#1–#6），main 只接受合并结果，提交总数随 PR 持续增长（见仓库 commit 历史）。
 
 | 阶段 | 代表提交 | 内容 |
 |---|---|---|
@@ -230,6 +232,7 @@ sip conv --layers 4 --total 1.6 --line 2 --w 200 --t 15 --hb 1.065 --ha 0.2104 -
 | v1.4 收尾 | `d7fad0c` / `f32a8aa` | 基线眼宽/TJ、CI、pip 入口、README 首屏 |
 | 提交后修订 | PR #1 – #3 | 按评审口径改文档：口径统一 12 项、完成度只写自评、视频与文件对齐 |
 | v1.5 精度 | PR #4 | `conv` 逐级收敛、auto 定级、偏移带状线闭式解、截面缓存；44→52 项用例 |
+| v1.5 复核修订 | PR #5 – #6 | 包字节对齐；修缓存键漏 `wall` 的奇偶模污染、`conv` 命令签名纠错、测试口径统一 57 项、补 `docs/CLI边界.md` |
 
 逐条提交清单（含时间与内容）见 [`开发记录.md`](开发记录.md)。CI 运行记录：<https://github.com/xcq-code/sip-si-assistant/actions/workflows/test.yml>。
 
@@ -240,11 +243,12 @@ sip/                 核心：闭式解析、FDM 场解、叠层库、板级检�
 cli.py               CLI 入口（plan/board/link/diff/ddr/via/eye/fanout/fixw…）
 mcp_server.py        MCP server（一个 sip_cli 工具）
 tools/               批量扫描、基线、回归退化、画图、模型实测
-tests/               14 个测试脚本 / 52 项用例；fixture 与 IBIS 样例
+tests/               14 个测试脚本 / 57 项校验；fixture 与 IBIS 样例
 eda/                 嘉立创 EDA CLI 桥接脚本（读叠层/导几何/打孔/改线宽）
 out/p_rk3566.json    演示板几何（仓库内唯一保留的完整板数据）
 out/baseline.csv     8 板基线
 pyproject.toml       pip install -e . → sip 命令
+docs/CLI边界.md      子命令签名、输入输出与能力边界速查
 ```
 
 ## 技术细节
@@ -339,7 +343,7 @@ $ python tools/compare.py out/split_geometry.json out/board4l_geometry.json
 
 ### 在真板上跑出来的
 
-RK3566 的 SD 卡总线 D0/D1 在 L2 并排 47.2mm、间距 0.15mm，按 0.25ns 边沿算，k=25.9%，NEXT≈−17.8dB——这条是真问题，卡在 SD 高速模式的边缘。
+RK3566 的 SD 卡总线 D0/D1 在 L2 并排 47.2mm、间距 0.15mm，按 0.25ns 边沿算，k=25.8%，NEXT≈−17.8dB——这条是真问题，卡在 SD 高速模式的边缘。
 
 RK3576 的 SIM 卡 `UIM_CLK`/`UIM_DATA` 在 L16 并排 40.7mm、间距 0.1mm，NEXT≈−22.6dB。
 

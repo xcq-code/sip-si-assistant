@@ -97,7 +97,7 @@ def sc_close(img, d, t, dur):
     V.text(d, (60, 170), "sip v1.5", V.F(V.F_CN_B, 54), V.BLUE)
     V.text(d, (60, 256), "github.com/xcq-code/sip-si-assistant", V.F(V.F_MONO, 24), V.FG)
     V.text(d, (60, 312), "#嘉立创EDA AI生态热身赛", V.F(V.F_CN, 23), V.GREEN)
-    V.text(d, (60, 392), "14 个测试脚本 · 52 项用例 · 8 块真实板 · 36 个偏移截面",
+    V.text(d, (60, 392), "14 个测试脚本 · 57 项校验 · 8 块真实板 · 36 个偏移截面",
            V.F(V.F_CN, 20), V.DIM)
     V.text(d, (60, 434), "仓库地址、视频地址都没变；能力与边界仍然写在 README 里。",
            V.F(V.F_CN, 20), V.DIM)
