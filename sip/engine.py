@@ -5,7 +5,7 @@ import math
 
 from . import jlc
 from .core import (Dielectric, Section, Trace, coupled_microstrip, coupled_stripline,
-                   microstrip, stripline)
+                   microstrip, offset_stripline, stripline)
 from .fdm import solve_section
 
 MIN_W = 0.09          # 嘉立创最小线宽 3.5mil
@@ -56,8 +56,9 @@ def analytic(sec: Section) -> float:
     if sec.kind == "microstrip":
         return microstrip(w, sec.h_below(), er_series(sec.below), sec.trace.t)[0]
     if sec.kind == "stripline":
-        b = sec.h_below() + sec.trace.t + sec.h_above()
-        return stripline(w, b, er_series(sec.below + sec.above), sec.trace.t)
+        # 偏移带状线口径：两条对称线电容并联；两侧介质等厚时自动退化为居中公式
+        return offset_stripline(w, sec.h_below(), sec.h_above(),
+                                er_series(sec.below + sec.above), sec.trace.t)
     if sec.kind == "diff_microstrip":
         return coupled_microstrip(w, sec.gap, sec.h_below(), er_series(sec.below), sec.trace.t)[0]
     if sec.kind == "diff_stripline":
@@ -66,19 +67,38 @@ def analytic(sec: Section) -> float:
     raise ValueError(sec.kind)
 
 
-def solve(st, idx, kind, w, gap=0.0, refine=1, with_analytic=True, planes=None) -> dict:
+def solve(st, idx, kind, w, gap=0.0, refine=1, with_analytic=True, planes=None,
+          use_cache: bool = True) -> dict:
     sec = make_section(st, idx, kind, w, gap, planes)
-    r = solve_section(sec, refine=refine)
+    r = solve_section(sec, refine=refine, use_cache=use_cache)
     out = {
         "stackup": st.name, "layer": idx + 1, "kind": kind,
         "w": w, "gap": gap, "z0": r["z0"], "eeff": r["eeff"],
         "ms": r["ms"], "nodes": r["nodes"],
     }
+    if r.get("cached"):
+        out["cached"] = True
     if with_analytic:
         a = analytic(sec)
         out["analytic"] = a
-        out["delta_pct"] = (r["z0"] - a) / a * 100.0
+        d = (r["z0"] - a) / a * 100.0
+        if sec.kind.endswith("stripline") and abs(d) > 8.0:
+            # 极端偏移 / 极端宽厚比时闭式解会失真，这时不给"互校"数字，只说明原因
+            out["delta_pct"] = None
+            out["delta_note"] = f"解析与场解相差 {d:.1f}%（超 8% 互校口径），以场解值为准"
+        else:
+            out["delta_pct"] = d
     return out
+
+
+def _symmetry(sec):
+    """带状线的上下介质厚比；微带或一侧无介质时返回 None。"""
+    if not sec.kind.endswith("stripline"):
+        return None
+    ha, hb = sec.h_above(), sec.h_below()
+    if ha <= 1e-9 or hb <= 1e-9:
+        return None
+    return max(ha, hb) / min(ha, hb)
 
 
 # ---------------------------------------------------------------- 反解
@@ -216,3 +236,4 @@ def achievable(st, idx, kind, gap=0.0, planes=None):
     z_lo = analytic(make_section(st, idx, kind, MAX_W, gap, planes))
     z_hi = analytic(make_section(st, idx, kind, MIN_W, gap, planes))
     return z_lo, z_hi
+

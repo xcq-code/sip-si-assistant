@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sip-si-assistant"
-version = "1.4.0"
+version = "1.5.0"
 description = "板级信号完整性检查与叠层规划助手：阻抗、差分、DDR、过孔、眼图、多板基线"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -23,3 +23,4 @@ sip = "cli:main"
 [tool.setuptools]
 packages = ["sip"]
 py-modules = ["cli"]
+

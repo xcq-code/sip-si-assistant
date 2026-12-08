@@ -65,6 +65,22 @@ def stripline(w: float, b: float, er: float, t: float = 0.0) -> float:
     return (30.0 * math.pi / math.sqrt(er)) * Kp(k) / K(k)
 
 
+def offset_stripline(w: float, h_below: float, h_above: float, er: float,
+                     t: float = 0.0) -> float:
+    """偏移（不对称）带状线：两条对称带状线的电容并联。
+
+    把上下两个半空间各看成一条"介质厚 2h"的对称带状线，电容相加：
+    1/Z ≈ 1/Z(2h1) + 1/Z(2h2)，即 Z = 2·Z1·Z2/(Z1+Z2)。
+    近平面的那侧主导。工程口径（IPC 系计算器同款），
+    中等偏移下与本工具场解的偏差在几个百分点内；极端偏移请以场解为准。
+    """
+    z1 = stripline(w, 2.0 * h_below + t, er, t)
+    z2 = stripline(w, 2.0 * h_above + t, er, t)
+    if z1 <= 0.0 or z2 <= 0.0:
+        return float("nan")
+    return 2.0 * z1 * z2 / (z1 + z2)
+
+
 # ---------------------------------------------------------------- 耦合带状线
 def coupled_stripline(w: float, s: float, b: float, er: float):
     """Cohn (1955) 边缘耦合对称带状线。

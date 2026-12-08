@@ -7,7 +7,7 @@ INCLUDE = [
     "sip/__init__.py", "sip/core.py", "sip/fdm.py", "sip/jlc.py", "sip/engine.py",
     "sip/eda.py", "sip/board.py", "sip/plane.py", "sip/xtalk.py", "sip/report.py",
     "sip/budget.py", "sip/protocol.py", "sip/fanout.py", "sip/diff.py", "sip/ddr.py", "sip/via.py",
-    "sip/jitter.py", "sip/ibis.py",
+    "sip/jitter.py", "sip/ibis.py", "sip/cache.py",
     "tools/plan_stitch.py", "tools/fix_stitch.py", "tools/draw_stitch.py",
     "tools/verify_vendors.py", "tools/make_video.py", "tools/draw_split.py", "tools/draw_xtalk.py", "tools/draw_link.py", "tools/scan_real.py", "tools/compare.py", "tools/baseline.py", "tools/make_eye_plot.py", "tools/make_baseline_plot.py", "tools/make_voice14.py", "tools/make_video14.py", "tools/make_degrade.py", "tools/make_readme_card.py", "tools/make_close_overlay.py",
     ".github/workflows/test.yml",
@@ -26,3 +26,4 @@ with zipfile.ZipFile("sip-v1.4.0.zip", "w", zipfile.ZIP_DEFLATED) as z:
     for f in INCLUDE:
         z.write(ROOT / f, f)
 print(len(INCLUDE), "files,", pathlib.Path("sip-v1.4.0.zip").stat().st_size, "bytes")
+

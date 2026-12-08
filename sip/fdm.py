@@ -287,8 +287,58 @@ def _build(sec: Section, nw: int, ny_core: int):
 
 
 # ------------------------------------------------------------------ 求解
-def solve_section(sec: Section, nw: int | None = None, refine: int = 1, tol: float = 1e-10):
-    """求解一个截面，返回 dict(z0, c, c_air, iters, nodes, ms)。"""
+CELLS_ACROSS_T = 6              # 铜厚方向至少压 6 层网格
+AUTO_NODE_BUDGET = 120_000      # auto 单截面网格上限
+AUTO_MAX_LEVEL = 6
+
+
+def _base_grid(w: float, hb: float):
+    nw = int(np.clip(round(w / max(min(w, hb) / 40.0, 1e-4)), 24, 96))
+    ny = int(np.clip(round(hb / max(min(w, hb) / 40.0, 1e-4)), 24, 120))
+    return max(nw, 24), max(ny, 24)
+
+
+def auto_refine(sec: Section) -> int:
+    """按"铜厚方向上至少 6 层网格"选加密级数（节点预算封顶）。
+
+    网格误差的主项不在线宽方向，而在厚度方向：1oz 铜 35µm 落在 0.1~1mm 介质里，
+    refine=1 时常常只占 1~2 层网格，台阶化会把 Z0 抬高 1~2.5%。所以判据用
+    "几层网格跨过铜厚"，而不是固定级数或节点数——对微带（hb 小、t/hb 大）自动
+    保持 refine=1，对厚介质里的窄线才加密。
+    """
+    w = sec.trace.w
+    hb = sec.h_below()
+    t = max(abs(sec.trace.t), 1e-3)
+    nw, ny = _base_grid(w, hb)
+    need_ny = int(np.ceil(CELLS_ACROSS_T * hb / t))
+    lv = int(np.clip(np.ceil(need_ny / ny), 1, AUTO_MAX_LEVEL))
+    while lv > 1 and (nw * lv) * (ny * lv) > AUTO_NODE_BUDGET:
+        lv -= 1
+    return lv
+
+
+def solve_section(sec: Section, nw: int | None = None, refine: int | str = 1, tol: float = 1e-10,
+                  use_cache: bool = True):
+    """求解一个截面，返回 dict(z0, c, c_air, iters, nodes, ms)。
+
+    refine 可取整数级数，也可取 "auto"（按铜厚自动定级，见 auto_refine）。
+    结果会写进 sip.cache 的磁盘缓存；命中时 ms=0、cached=True。
+    """
+    from . import cache
+
+    if isinstance(refine, str):
+        if refine.lower() != "auto":
+            raise ValueError(f"refine 只接受整数或 'auto'，收到 {refine!r}")
+        refine = auto_refine(sec)
+    key = cache.key_of(sec, refine) if (use_cache and cache.enabled()) else None
+    if key:
+        hit = cache.get(key)
+        if hit:
+            return {
+                "z0": hit["z0"], "c": hit["c"], "c_air": hit["c_air"],
+                "iters": hit["iters"], "nodes": hit["nodes"], "ms": 0.0,
+                "eeff": hit["eeff"], "cached": True,
+            }
     w = sec.trace.w
     hb = sec.h_below()
     if nw is None:
@@ -328,7 +378,7 @@ def solve_section(sec: Section, nw: int | None = None, refine: int = 1, tol: flo
     ms = (time.perf_counter() - t0) * 1e3
     if sec.kind.startswith("diff") and getattr(sec, "wall", "odd") != "even":
         z0 *= 2.0                                    # Zdiff = 2*Z0_odd；偶模要的是 Z0_even，不乘
-    return {
+    out = {
         "z0": float(z0),
         "c": float(c),
         "c_air": float(c_air),
@@ -337,6 +387,10 @@ def solve_section(sec: Section, nw: int | None = None, refine: int = 1, tol: flo
         "ms": ms,
         "eeff": float(c / c_air) if c_air else float("nan"),
     }
+    if key:
+        cache.put(key, out)
+    return out
+    return out
 
 
 def solve_z0(sec: Section, refine: int = 1):

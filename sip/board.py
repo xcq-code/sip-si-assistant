@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 
@@ -83,7 +85,12 @@ def _layer_kind(stack, pos: int) -> str:
 
 
 def impedance_profile(board, refine: int = 1):
-    """逐段阻抗；同 (层, 线宽) 只解一次。"""
+    """逐段阻抗；同 (层, 线宽) 只解一次。
+
+    注：试过用 8 进程并行这 42~133 个截面，Windows 上 spawn 成本 ≈ 单次求解成本，
+    实测 rk3566 4.0s→4.7s、auto 6.1s→5.5s，净收益为零，故不用；重复调用靠
+    sip.cache 的磁盘缓存，第二次运行基本免算。
+    """
     stack = board["stackup"]
     pos = board.get("pos") or {L: i for i, L in enumerate(range(1, stack.n_layers + 1))}
     cache: dict[tuple, float] = {}
@@ -247,3 +254,4 @@ def summarize(result) -> str:
         return "未发现问题"
     cnt = Counter(x["type"] for x in f)
     return "；".join(f"{k} ×{v}" for k, v in cnt.most_common())
+

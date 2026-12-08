@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import os
 import subprocess
 import sys
@@ -33,6 +34,17 @@ def _planes(s):
     if not s:
         return None
     return [int(x) for x in s.split(",") if x.strip()]
+
+
+def _rf(s):
+    """--refine：整数级数，或 auto（按铜厚自动定级，见 sip.fdm.auto_refine）。"""
+    v = str(s).strip().lower()
+    if v in ("auto", "a"):
+        return "auto"
+    n = int(v)
+    if not 1 <= n <= 12:
+        raise argparse.ArgumentTypeError("refine 取 1~12，或 auto")
+    return n
 
 
 def _auto_kind(st, layer, planes, base):
@@ -72,6 +84,13 @@ def cmd_solve(a):
     r = engine.solve(st, a.layer - 1, a.kind, a.w, a.gap, refine=a.refine, planes=_planes(a.planes))
     print(json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in r.items()},
                      ensure_ascii=False, indent=2))
+    if a.refine == 1:                       # 手填 1 级时提醒：这个截面可能需要更细网格
+        from sip import fdm
+        sec = engine.make_section(st, a.layer - 1, a.kind, a.w, a.gap, _planes(a.planes))
+        lv = fdm.auto_refine(sec)
+        if lv > 1:
+            print(f"提示：refine=1 时铜厚只占约 {fdm.CELLS_ACROSS_T / lv:.1f} 层网格，Z0 会偏高；"
+                  f"本截面 auto 取 {lv} 级（{fdm.CELLS_ACROSS_T} 层），加 --refine auto 即可", file=sys.stderr)
 
 
 def cmd_find(a):
@@ -206,6 +225,64 @@ def _write_s2p(path, segs, fmax_ghz, z0):
                      f"{a11.real:.6e} {a11.imag:.6e}\n")
 
 
+def cmd_conv(a):
+    """网格收敛：逐级加密同一截面，看阻抗是否已稳定（只报实测变化，不外推）。"""
+    st = jlc.get(a.stackup)
+    planes = _planes(a.planes)
+    levels = [int(x) for x in a.levels.split(",") if x.strip()]
+    rows = []
+    for lv in levels:
+        r = engine.solve(st, a.layer - 1, a.kind, a.w, a.gap, refine=lv,
+                         with_analytic=False, planes=planes, use_cache=False)
+        rows.append({"refine": lv, "z0": r["z0"], "nodes": r["nodes"], "ms": r["ms"]})
+
+    head = f"{st.name}  L{a.layer} {KIND_ZH.get(a.kind, a.kind)}  w={a.w * 1000:.1f}µm"
+    if a.gap:
+        head += f"  gap={a.gap * 1000:.0f}µm"
+    print(head)
+    print(f"{'级别':<5}{'节点':>8}{'Z0/Ω':>9}{'相对上一级':>12}{'耗时':>9}")
+    for i, r in enumerate(rows):
+        d = "—" if i == 0 else f"{(r['z0'] - rows[i - 1]['z0']) / rows[i - 1]['z0'] * 100:+.2f}%"
+        print(f"{r['refine']:<5}{r['nodes']:>8}{r['z0']:>9.2f}{d:>12}{r['ms']:>7.0f}ms")
+
+    # 判据只看"最细几级是否还在动"：网格收敛常带小幅振荡，三点差分算阶、拟和外推
+    # 都会给出好看但不稳的 Z∞，容易误读，所以不外推，只报实测极差。
+    steps = [(rows[i]["z0"] - rows[i - 1]["z0"]) / rows[i - 1]["z0"] * 100
+             for i in range(1, len(rows))]
+    z_ref, band = rows[-1]["z0"], 0.0
+    if len(rows) >= 2:
+        tail = rows[-min(3, len(rows)):]
+        vals = [r["z0"] for r in tail]
+        z_ref = sorted(vals)[len(vals) // 2]                # 最细三级的中位数，抗单点振荡
+        band = (max(vals) - min(vals)) / z_ref * 100
+        osc = sum(1 for s in steps if s > 0)
+        ok = abs(steps[-1]) < a.tol or band <= 2 * a.tol
+        print(f"\n最细 {len(tail)} 级 {min(vals):.2f}~{max(vals):.2f}Ω（极差 {band:.2f}%"
+              + (f"，{osc} 处回弹" if osc else "，单调") + "）")
+        print(f"结论：{'已收敛' if ok else '未收敛，建议再加一级'}"
+              f"（阈值 {a.tol:g}%，判据看最细几级的极差）")
+
+    # 推荐生产级别：收敛后，第一次落进 z_ref±tol 的那一级；没收敛就先别给级别
+    from sip import fdm
+    sec = engine.make_section(st, a.layer - 1, a.kind, a.w, a.gap, planes)
+    lv_auto = fdm.auto_refine(sec)
+    if len(rows) >= 2 and not ok:
+        print(f"推荐：先再加一级再判；按铜厚 auto 会取 {lv_auto} 级")
+        return 0
+    rec = None
+    for r in rows:
+        if abs(r["z0"] - z_ref) / z_ref * 100 <= a.tol:
+            rec = r
+            break
+    if rec:
+        print(f"推荐 --refine {rec['refine']}（{rec['nodes']} 节点，{rec['ms']:.0f}ms，"
+              f"相对最细三级中位数 {abs(rec['z0'] - z_ref) / z_ref * 100:.2f}%）")
+        same = "与 auto 一致" if lv_auto == rec["refine"] else f"auto 取 {lv_auto} 级"
+        print(f"       --refine auto 按铜厚定级：本截面 {lv_auto} 级（{same}）")
+    else:
+        print(f"推荐：没有级别落在 {a.tol:g}% 内，把 levels 再加一级或放宽 tol")
+
+
 def cmd_sens(a):
     st = jlc.get(a.stackup)
     rows, base = engine.sensitivity(st, a.layer - 1, a.kind, a.w, a.gap,
@@ -234,6 +311,8 @@ def cmd_board(a):
     print(f"阻抗 {st['min']:.1f}~{st['max']:.1f}Ω（{st['count']} 段，{st['cache']} 次场求解）")
     if st.get("sig_count"):
         print(f"其中信号线 {st['sig_min']:.1f}~{st['sig_max']:.1f}Ω（{st['sig_count']} 段，电源网络不计入）")
+    if a.refine == 1:
+        print("网格：批量路径默认 refine=1 求速度；复核单条网络可加 --refine auto（按铜厚自动加密，单板约慢一半）")
     print(f"问题：{bmod.summarize(r)}")
     xt = r.get("xtalk") or {}
     if xt:
@@ -678,7 +757,7 @@ def main(argv=None):
     q.add_argument("--total", type=float, default=None)
     q.set_defaults(func=cmd_lib)
 
-    q = sub.add_parser("solve", help="给定几何求阻抗")
+    q = sub.add_parser("solve", help="给定几何求阻抗（默认 auto 网格）")
     q.add_argument("--stackup", required=True)
     q.add_argument("--layer", type=int, required=True)
     q.add_argument("--kind", default="microstrip",
@@ -686,7 +765,7 @@ def main(argv=None):
     q.add_argument("--w", type=float, required=True)
     q.add_argument("--gap", type=float, default=0.0)
     q.add_argument("--planes", default="")
-    q.add_argument("--refine", type=int, default=1)
+    q.add_argument("--refine", type=_rf, default="auto", help="整数级数或 auto（按铜厚自动定级）")
     q.set_defaults(func=cmd_solve)
 
     q = sub.add_parser("find", help="反解线宽与工艺窗口")
@@ -696,7 +775,7 @@ def main(argv=None):
     q.add_argument("--z", type=float, required=True)
     q.add_argument("--gap", type=float, default=0.0)
     q.add_argument("--planes", default="")
-    q.add_argument("--refine", type=int, default=1)
+    q.add_argument("--refine", type=_rf, default=1)
     q.set_defaults(func=cmd_find)
 
     q = sub.add_parser("plan", help="按目标阻抗选叠层")
@@ -713,12 +792,12 @@ def main(argv=None):
     q.add_argument("--planes", default="")
     q.add_argument("--targets", required=True,
                    help='如 "L1:se:50,L1:diff:90@0.15,L4:se:50"')
-    q.add_argument("--refine", type=int, default=1)
+    q.add_argument("--refine", type=_rf, default=1)
     q.add_argument("--out", default="rules.csv")
     q.set_defaults(func=cmd_rules)
 
 
-    q = sub.add_parser("eye", help="眼图与抖动分解：DJ(ISI)/RJ/TJ、浴盆曲线、Touchstone")
+    q = sub.add_parser("eye", help="眼图与抖动分解：DJ(ISI)/RJ/TJ、浴盆曲线、Touchstone（默认 auto 网格）")
     q.add_argument("--json", required=True)
     q.add_argument("--net", required=True)
     q.add_argument("--rate", type=float, required=True, help="速率 Gb/s")
@@ -727,19 +806,30 @@ def main(argv=None):
     q.add_argument("--ibis", default="", help=".ibs 文件（IBIS-lite）")
     q.add_argument("--model", default="", help="IBIS 里的 Model 名")
     q.add_argument("--z0", type=float, default=50.0)
-    q.add_argument("--refine", type=int, default=1)
+    q.add_argument("--refine", type=_rf, default="auto", help="整数级数或 auto（按铜厚自动定级）")
     q.add_argument("--s2p", default="", help="导出 Touchstone .s2p")
     q.add_argument("--json-out", default="")
     q.set_defaults(func=cmd_eye)
 
-    q = sub.add_parser("sens", help="敏感度分析")
+    q = sub.add_parser("conv", help="网格收敛：逐级加密看阻抗是否稳定")
     q.add_argument("--stackup", required=True)
     q.add_argument("--layer", type=int, required=True)
     q.add_argument("--kind", default="microstrip", choices=list(KIND_ZH))
     q.add_argument("--w", type=float, required=True)
     q.add_argument("--gap", type=float, default=0.0)
     q.add_argument("--planes", default="")
-    q.add_argument("--refine", type=int, default=1)
+    q.add_argument("--levels", default="1,2,3,4")
+    q.add_argument("--tol", type=float, default=0.3, help="收敛阈值 %%，默认 0.3")
+    q.set_defaults(func=cmd_conv)
+
+    q = sub.add_parser("sens", help="敏感度分析（默认 auto 网格）")
+    q.add_argument("--stackup", required=True)
+    q.add_argument("--layer", type=int, required=True)
+    q.add_argument("--kind", default="microstrip", choices=list(KIND_ZH))
+    q.add_argument("--w", type=float, required=True)
+    q.add_argument("--gap", type=float, default=0.0)
+    q.add_argument("--planes", default="")
+    q.add_argument("--refine", type=_rf, default="auto", help="整数级数或 auto（按铜厚自动定级）")
     q.set_defaults(func=cmd_sens)
 
     q = sub.add_parser("report", help="生成 HTML 校验报告")
@@ -763,19 +853,19 @@ def main(argv=None):
     q.add_argument("--json", required=True, help="export_geometry.js 导出的 JSON")
     q.add_argument("--z", type=float, default=0.0, help="目标阻抗（不填只做相对检查）")
     q.add_argument("--stitch", type=float, default=5.0, help="回流地孔搜索半径 mm")
-    q.add_argument("--refine", type=int, default=1)
+    q.add_argument("--refine", type=_rf, default=1)
     q.add_argument("--tr", type=float, default=1000.0, help="无法判断类型时的上升时间 ps")
     q.add_argument("--no-xtalk", action="store_true", help="跳过串扰检查（最快）")
     q.set_defaults(func=cmd_board)
 
-    q = sub.add_parser("link", help="链路预算：S11/插损/眼高（按目标速率）")
+    q = sub.add_parser("link", help="链路预算：S11/插损/眼高（按目标速率，默认 auto 网格）")
     q.add_argument("--json", required=True, help="export_geometry.js 导出的 JSON")
     q.add_argument("--net", required=True, help="网络名，如 PCIE_RX_4G")
     q.add_argument("--rate", type=float, default=0.0,
                    help="速率 Gb/s（PCIe2=5, HDMI1.4=3.4, USB2=0.48）；给了 --protocol 可省")
     q.add_argument("--z0", type=float, default=50.0, help="系统阻抗 Ω，默认 50")
     q.add_argument("--xtalk", type=float, default=0.0, help="串扰幅度（线性，10^(dB/20)）")
-    q.add_argument("--refine", type=int, default=1)
+    q.add_argument("--refine", type=_rf, default="auto", help="整数级数或 auto（按铜厚自动定级）")
     q.add_argument("--sweep", action="store_true", help="附带线宽扫描")
     q.add_argument("--json-out", default="")
     q.add_argument("--protocol", default="", help="按协议判据：pcie2 / hdmi14 / usb3 / mipi / ddr4 …")
@@ -857,3 +947,8 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+
+
+
