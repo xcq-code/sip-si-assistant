@@ -8,7 +8,8 @@
 - 眼图抖动分解（DJ/RJ/TJ、浴盆）、Touchstone 导出、IBIS-lite（Ramp/C_comp/封装 RLC）
 """
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
 from .core import Dielectric, Section, Trace  # noqa: F401
 from . import jlc, engine, fdm  # noqa: F401
+
