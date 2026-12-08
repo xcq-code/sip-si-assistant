@@ -209,7 +209,7 @@ Get-ChildItem tests\test_*.py | ForEach-Object {
 | 从查到改 | `b9c7b04` | 差分反解、DDR 蛇形、背钻、多板基线 |
 | 规则与眼图 | `40b562f` / `cd7f12a` | 规则表、MCP 开放、抖动分解、IBIS-lite |
 | v1.4 收尾 | `d7fad0c` / `f32a8aa` | 基线眼宽/TJ、CI、pip 入口、README 首屏 |
-| 提交后修订 | PR #1 | 按评审口径改文档：口径统一、视频对得上文件、删除自证式表述 |
+| 提交后修订 | PR #1 – #3 | 按评审口径改文档：口径统一 12 项、完成度只写自评、视频与文件对齐 |
 
 逐条提交清单（含时间与内容）见 [`开发记录.md`](开发记录.md)。CI 运行记录：<https://github.com/xcq-code/sip-si-assistant/actions/workflows/test.yml>。
 
