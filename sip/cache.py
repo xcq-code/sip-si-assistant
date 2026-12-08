@@ -15,7 +15,7 @@ import os
 import sqlite3
 from pathlib import Path
 
-VERSION = "fdm-v3"          # 网格/公式/阈值一改就 +1
+VERSION = "fdm-v4"          # 网格/公式/阈值一改就 +1（v4：键补上奇偶模 wall）
 
 _conn = None
 
@@ -44,9 +44,13 @@ def _db() -> sqlite3.Connection:
 
 
 def key_of(sec, refine: int) -> str:
-    """截面几何 → 缓存键（含版本号与网格级数）。"""
+    """截面几何 → 缓存键（含版本号、网格级数与奇偶模边界）。
+
+    wall 必须进键：同一截面奇模（电壁）与偶模（磁壁）是两次不同的求解，
+    漏掉它会让偶模命中奇模结果，Zeven 恒等于 2×Zodd、k 恒 1/3。
+    """
     payload = [
-        VERSION, sec.kind,
+        VERSION, sec.kind, getattr(sec, "wall", "odd"),
         round(float(sec.trace.w), 6), round(float(sec.trace.t), 6),
         round(float(sec.gap), 6), round(float(sec.taper), 6), int(refine),
         [[round(float(d.t), 6), round(float(d.er), 6)] for d in (sec.below or [])],

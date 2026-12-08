@@ -32,6 +32,25 @@ def test_cache_key_separates_refine():
     print("ok cache key   级数/截面不同 → 键不同")
 
 
+def test_cache_key_separates_wall():
+    """回归：奇偶模必须分键。v3 键漏了 wall，偶模命中奇模缓存，
+    导致 Zeven 恒等于 2×Zodd、k 恒 1/3、全板串扰恒 −15.6dB。"""
+    from sip import cache, engine, xtalk
+    st = jlc.get("JLC04161H-7628")
+    sec = engine.make_section(st, 1, "diff_stripline", 0.15, 0.2, [1, 3])
+    sec.wall = "odd"
+    k_odd = cache.key_of(sec, 1)
+    sec.wall = "even"
+    assert k_odd != cache.key_of(sec, 1), "奇偶模共用缓存键"
+    c = xtalk.couple(st, 1, 0.15, 0.2, refine=1)
+    assert abs(c["k"] - 1.0 / 3.0) > 1e-3, c   # 退化值 1/3 即污染
+    os.environ["SIP_NO_CACHE"] = "1"
+    c2 = xtalk.couple(st, 1, 0.15, 0.2, refine=1)
+    os.environ.pop("SIP_NO_CACHE", None)
+    assert abs(c["k"] - c2["k"]) < 1e-9, (c, c2)
+    print(f"ok cache wall  奇偶模分键 k={c['k']:.3f}（缓存开/关一致）")
+
+
 def test_offset_stripline_degenerates():
     from sip.core import offset_stripline, stripline
     h = 0.21
@@ -45,4 +64,5 @@ def test_offset_stripline_degenerates():
 if __name__ == "__main__":
     test_cache_hit_same_value()
     test_cache_key_separates_refine()
+    test_cache_key_separates_wall()
     test_offset_stripline_degenerates()
